@@ -1,0 +1,85 @@
+pipeline {
+  agent none
+  options {
+    timestamps()
+    timeout(time: 45, unit: 'MINUTES')
+    disableConcurrentBuilds(abortPrevious: true)
+  }
+  environment {
+    NODE_ENV = 'production'
+    CI = 'true'
+  }
+  stages {
+    stage('Quality Gate: TS, Agent Replay & Host C++ Tests') {
+      agent { label 'linux-android' }
+      steps {
+        sh 'npm ci --prefer-offline'
+        sh 'npm run typecheck && npm run lint'
+        sh 'npm test -- --ci --coverage'
+        sh './ci/scripts/run-cpp-tests.sh'
+      }
+      post {
+        always { junit allowEmptyResults: true, testResults: 'reports/junit/**/*.xml' }
+      }
+    }
+    stage('Parallel Native Builds') {
+      parallel {
+        stage('Android Build') {
+          agent { label 'linux-android' }
+          steps {
+            sh 'npm ci --prefer-offline'
+            script {
+              if (env.TAG_NAME || env.BRANCH_NAME == 'main') {
+                withCredentials([
+                  file(credentialsId: 'pocketinspect-release-keystore', variable: 'KEYSTORE_FILE'),
+                  string(credentialsId: 'pocketinspect-keystore-pwd', variable: 'KEYSTORE_PWD'),
+                  string(credentialsId: 'pocketinspect-key-alias', variable: 'KEY_ALIAS'),
+                  string(credentialsId: 'pocketinspect-key-pwd', variable: 'KEY_PWD')
+                ]) {
+                  sh './ci/scripts/build-android-release.sh'
+                }
+              } else {
+                sh 'cd android && ./gradlew assembleDebug lintDebug --no-daemon'
+              }
+            }
+          }
+          post {
+            success {
+              archiveArtifacts artifacts: 'android/app/build/outputs/**/*.apk, android/app/build/outputs/**/*.aab, android/app/build/outputs/mapping/release/mapping.txt', allowEmptyArchive: true
+            }
+          }
+        }
+        stage('iOS Build') {
+          agent { label 'macos-ios' }
+          steps {
+            sh 'npm ci --prefer-offline'
+            sh 'cd ios && bundle install && bundle exec pod install --repo-update'
+            script {
+              if (env.TAG_NAME || env.BRANCH_NAME == 'main') {
+                withCredentials([
+                  file(credentialsId: 'pocketinspect-ios-p12', variable: 'IOS_CERT_PATH'),
+                  string(credentialsId: 'pocketinspect-ios-p12-pwd', variable: 'IOS_CERT_PWD'),
+                  file(credentialsId: 'pocketinspect-ios-profile', variable: 'IOS_PROFILE_PATH')
+                ]) {
+                  sh './ci/scripts/build-ios-archive.sh'
+                }
+              } else {
+                sh '''
+                  xcodebuild -workspace ios/PocketInspect.xcworkspace \
+                    -scheme PocketInspect -configuration Debug \
+                    -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+                    CODE_SIGNING_ALLOWED=NO build
+                '''
+              }
+            }
+          }
+          post {
+            success {
+              archiveArtifacts artifacts: 'ios/build/export/*.ipa, ios/build/PocketInspect.xcarchive/dSYMs/**', allowEmptyArchive: true
+            }
+          }
+        }
+      }
+    }
+  }
+}
