@@ -1,0 +1,15 @@
+---
+description: Pocket Inspect 源码使用中文 @brief 文件头与符号注释
+globs: "**/*.{ts,tsx,h,cpp,kt,swift,mm}"
+alwaysApply: false
+---
+
+# 中文 @brief
+
+新增或修改匹配文件时：
+
+- 文件头包含 `@file` 相对路径和一句中文 `@brief`。
+- 导出的函数、类、方法使用中文 `@brief`；需要时补 `@param` 与 `@returns`。
+- 标识符、错误码和工具名保持英文。
+
+完整格式见 `.cursor/skills/pocketinspect-brief/SKILL.md`。
