@@ -1,0 +1,191 @@
+[
+  {
+    "id": "device.storage.low",
+    "version": 1,
+    "category": "device",
+    "title": "可用存储偏低",
+    "description": "可用存储低于 1 GiB 时应用与系统更新容易失败。",
+    "severity": "WARNING",
+    "passCondition": { "all": [{ "factPath": "device.availableStorageBytes", "operator": "gte", "value": 1073741824 }] },
+    "expectedText": "可用存储不少于 1 GiB",
+    "remediation": "清理缓存、卸载不用的应用或导出大文件后再复测。"
+  },
+  {
+    "id": "device.storage.critical",
+    "version": 1,
+    "category": "device",
+    "title": "可用存储严重不足",
+    "description": "可用存储低于 256 MiB。",
+    "severity": "CRITICAL",
+    "passCondition": { "all": [{ "factPath": "device.availableStorageBytes", "operator": "gte", "value": 268435456 }] },
+    "expectedText": "可用存储不少于 256 MiB",
+    "remediation": "立即释放存储空间，否则系统可能杀进程或写入失败。"
+  },
+  {
+    "id": "device.memory.pressure",
+    "version": 1,
+    "category": "device",
+    "title": "可用内存偏低",
+    "description": "可用内存低于 256 MiB。",
+    "severity": "WARNING",
+    "passCondition": { "all": [{ "factPath": "device.availableMemoryBytes", "operator": "gte", "value": 268435456 }] },
+    "expectedText": "可用内存不少于 256 MiB",
+    "remediation": "关闭占用较高的后台应用后复测。"
+  },
+  {
+    "id": "device.battery.low",
+    "version": 1,
+    "category": "device",
+    "title": "电量偏低",
+    "description": "电量低于 15% 且并非未知。",
+    "severity": "INFO",
+    "passCondition": {
+      "any": [
+        { "factPath": "device.batteryLevel", "operator": "lt", "value": 0 },
+        { "factPath": "device.batteryLevel", "operator": "gte", "value": 0.15 }
+      ]
+    },
+    "expectedText": "电量不低于 15% 或系统未报告电量",
+    "remediation": "接入电源，避免低电量模式限制网络与后台探测。"
+  },
+  {
+    "id": "device.security.patch",
+    "version": 1,
+    "category": "security",
+    "title": "安全补丁可读取",
+    "description": "Android 应能读到安全补丁级别；iOS 无对应字段。",
+    "platforms": ["android"],
+    "severity": "INFO",
+    "passCondition": { "all": [{ "factPath": "device.securityPatch", "operator": "exists" }] },
+    "expectedText": "安全补丁字段可读",
+    "remediation": "检查系统更新。iOS 无此字段时应标记为平台不支持。"
+  },
+  {
+    "id": "env.emulator",
+    "version": 1,
+    "category": "environment",
+    "title": "运行在模拟器",
+    "description": "模拟器上的网络与性能不能代表真机。",
+    "severity": "INFO",
+    "passCondition": { "all": [{ "factPath": "environment.isEmulator", "operator": "eq", "value": false }] },
+    "expectedText": "非模拟器环境",
+    "remediation": "在真机上复测网络与存储指标。"
+  },
+  {
+    "id": "env.debugger",
+    "version": 1,
+    "category": "environment",
+    "title": "调试器已附加",
+    "description": "调试附加会拉长超时并改变调度。",
+    "severity": "INFO",
+    "passCondition": { "all": [{ "factPath": "environment.isDebuggerAttached", "operator": "eq", "value": false }] },
+    "expectedText": "未附加调试器",
+    "remediation": "断开调试器后复测耗时。"
+  },
+  {
+    "id": "env.devmode",
+    "version": 1,
+    "category": "environment",
+    "title": "开发者模式开启",
+    "description": "Android 开发者选项开启。iOS 无对应开关。",
+    "platforms": ["android"],
+    "severity": "INFO",
+    "passCondition": { "all": [{ "factPath": "environment.isDevModeEnabled", "operator": "eq", "value": false }] },
+    "expectedText": "开发者选项关闭",
+    "remediation": "若需对照普通用户环境，可暂时关闭开发者选项。"
+  },
+  {
+    "id": "env.lowpower",
+    "version": 1,
+    "category": "environment",
+    "title": "低电量模式",
+    "description": "低电量模式可能限制后台与无线。",
+    "severity": "WARNING",
+    "passCondition": { "all": [{ "factPath": "environment.isLowPowerMode", "operator": "eq", "value": false }] },
+    "expectedText": "未开启低电量模式",
+    "remediation": "关闭低电量模式后复测网络耗时。"
+  },
+  {
+    "id": "env.sandbox",
+    "version": 1,
+    "category": "environment",
+    "title": "沙箱可写",
+    "description": "报告与会话必须能写入应用沙箱。",
+    "severity": "CRITICAL",
+    "passCondition": { "all": [{ "factPath": "environment.isSandboxWritable", "operator": "eq", "value": true }] },
+    "expectedText": "应用沙箱可写",
+    "remediation": "检查磁盘是否已满，或重新安装应用以恢复沙箱。"
+  },
+  {
+    "id": "net.offline",
+    "version": 1,
+    "category": "network",
+    "title": "网络未连接",
+    "description": "系统报告当前没有可用数据通路。",
+    "severity": "CRITICAL",
+    "passCondition": { "all": [{ "factPath": "network.isConnected", "operator": "eq", "value": true }] },
+    "expectedText": "存在可用网络连接",
+    "remediation": "关闭飞行模式、检查 Wi-Fi 或蜂窝数据后重试。"
+  },
+  {
+    "id": "net.vpn",
+    "version": 1,
+    "category": "network",
+    "title": "VPN 已开启",
+    "description": "VPN 会改变出口、DNS 与 TLS 路径。",
+    "severity": "INFO",
+    "passCondition": { "all": [{ "factPath": "network.isVpnActive", "operator": "eq", "value": false }] },
+    "expectedText": "未检测到 VPN",
+    "remediation": "若业务域名异常，暂时关闭 VPN 做对照探测。"
+  },
+  {
+    "id": "net.proxy",
+    "version": 1,
+    "category": "network",
+    "title": "系统代理已配置",
+    "description": "系统 HTTP 代理可能导致握手失败或超时。",
+    "severity": "WARNING",
+    "passCondition": { "all": [{ "factPath": "network.isProxyConfigured", "operator": "eq", "value": false }] },
+    "expectedText": "未配置系统代理",
+    "remediation": "核对代理主机与端口，或暂时关闭代理后复测。"
+  },
+  {
+    "id": "net.metered",
+    "version": 1,
+    "category": "network",
+    "title": "按流量计费网络",
+    "description": "蜂窝或计费网络上应避免大流量探测。",
+    "severity": "INFO",
+    "passCondition": { "all": [{ "factPath": "network.isExpensiveOrMetered", "operator": "eq", "value": false }] },
+    "expectedText": "当前网络非按流量计费",
+    "remediation": "在 Wi-Fi 下进行对照探测。"
+  },
+  {
+    "id": "sec.root.heuristic",
+    "version": 1,
+    "category": "security",
+    "title": "Root 或越狱启发式命中",
+    "description": "只读启发式信号，不能单独作为故障结论。",
+    "severity": "WARNING",
+    "passCondition": { "all": [{ "factPath": "environment.isRootedOrJailbrokenHeuristic", "operator": "eq", "value": false }] },
+    "expectedText": "未命中 root / 越狱启发式",
+    "remediation": "该结果仅为启发式参考，请结合系统版本人工确认。"
+  },
+  {
+    "id": "net.http.tls.slow",
+    "version": 1,
+    "category": "network",
+    "title": "HTTPS 握手耗时偏高",
+    "description": "首个 HTTPS 探针的 TLS 耗时超过 1500 毫秒。",
+    "requiresOnline": true,
+    "severity": "WARNING",
+    "passCondition": {
+      "any": [
+        { "factPath": "probes.http.0.tlsDurationMs", "operator": "lte", "value": 1500 },
+        { "factPath": "probes.http.0.reachable", "operator": "eq", "value": false }
+      ]
+    },
+    "expectedText": "TLS 握手不超过 1500 毫秒，或目标本身不可达",
+    "remediation": "对比直连与代理路径，检查证书拦截与 MTU。"
+  }
+]
