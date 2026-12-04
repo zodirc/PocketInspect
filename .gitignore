@@ -1,0 +1,74 @@
+# 依赖与包管理
+node_modules/
+package-lock.json
+npm-debug.log*
+yarn-error.log*
+package-lock.json.bak
+
+# Metro / React Native
+.metro-health-check*
+*.jsbundle
+*.hbc
+
+# 测试与覆盖率
+coverage/
+reports/junit/
+*.lcov
+
+# TypeScript
+*.tsbuildinfo
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+*.apk
+*.aab
+*.keystore
+!debug.keystore
+*.iml
+.cxx/
+.externalNativeBuild/
+captures/
+
+# iOS / Xcode
+ios/Pods/
+ios/build/
+ios/DerivedData/
+*.xcuserstate
+*.xcscmblueprint
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# C++
+shared/cpp/build/
+shared/cpp/Testing/
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+
+# 编辑器与系统
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 密钥与本地环境（凭据只进系统保险库，不进仓库）
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+local.properties
+
+# Buck / 临时
+buck-out/
+.buckd/
+/tmp/
