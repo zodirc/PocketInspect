@@ -1,0 +1,173 @@
+import Foundation
+
+/**
+ * @brief 流式请求描述，与 TurboModule 契约字段对齐。
+ */
+struct LlmStreamRequest {
+    let requestId: String
+    let profileId: String
+    let endpointUrl: String
+    let authHeaderName: String
+    let authSchemePrefix: String
+    let extraHeadersJson: String
+    let bodyJson: String
+    let connectTimeoutMs: Int
+    let idleReadTimeoutMs: Int
+}
+
+/**
+ * @brief URLSession 增量读取、跨包 UTF-8 重组、32 毫秒节流与跨域重定向阻断。
+ */
+final class LlmTransportImpl: NSObject, URLSessionDataDelegate {
+    private let vault = KeychainCredentialVault()
+    private var tasks: [String: URLSessionDataTask] = [:]
+    private var pending: [String: Data] = [:]
+    private var buffers: [String: String] = [:]
+    private var lastEmit: [String: Date] = [:]
+    private let queue = DispatchQueue(label: "pocketinspect.llm")
+    var onEvent: ((String, String, Int, String?, Int, String?, String?) -> Void)?
+
+    /**
+     * @brief 保存凭据并返回掩码。
+     */
+    func saveCredential(profileId: String, allowedOrigin: String, allowPlainHttpLan: Bool, apiKey: String) throws -> String {
+        let payload: [String: Any] = ["apiKey": apiKey, "allowedOrigin": allowedOrigin, "allowPlainHttpLan": allowPlainHttpLan]
+        try vault.save(profileId: profileId, payload: JSONSerialization.data(withJSONObject: payload))
+        if apiKey.count <= 8 { return "***" }
+        return String(apiKey.prefix(3)) + "..." + String(apiKey.suffix(4))
+    }
+
+    /**
+     * @brief 校验源站后启动流。跨域重定向在代理方法中被丢弃。
+     */
+    func start(request: LlmStreamRequest) throws {
+        guard let data = vault.load(profileId: request.profileId),
+              let secret = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let apiKey = secret["apiKey"] as? String,
+              let origin = secret["allowedOrigin"] as? String else {
+            onEvent?(request.requestId, "ERROR", 0, nil, -1, "ERR_LLM_AUTH", "未配置密钥")
+            return
+        }
+        guard let url = URL(string: request.endpointUrl), originOf(url) == origin else {
+            onEvent?(request.requestId, "ERROR", 0, nil, -1, "ERR_LLM_ORIGIN_MISMATCH", "请求源站与凭据绑定不一致")
+            return
+        }
+        let allowPlain = secret["allowPlainHttpLan"] as? Bool ?? false
+        if url.scheme != "https" && !(allowPlain && isLan(url)) {
+            onEvent?(request.requestId, "ERROR", 0, nil, -1, "ERR_LLM_ORIGIN_MISMATCH", "公网端点必须使用 HTTPS")
+            return
+        }
+        var http = URLRequest(url: url)
+        http.httpMethod = "POST"
+        http.httpBody = request.bodyJson.data(using: .utf8)
+        if request.authHeaderName != "NONE" {
+            http.setValue(request.authSchemePrefix + apiKey, forHTTPHeaderField: request.authHeaderName)
+        }
+        http.timeoutInterval = Double(request.idleReadTimeoutMs) / 1000
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        let task = session.dataTask(with: http)
+        queue.sync { tasks[request.requestId] = task }
+        task.taskDescription = request.requestId
+        onEvent?(request.requestId, "OPEN", 0, nil, -1, nil, nil)
+        task.resume()
+    }
+
+    /**
+     * @brief 取消任务。
+     */
+    func cancel(requestId: String) {
+        queue.sync { tasks.removeValue(forKey: requestId)?.cancel() }
+    }
+
+    /**
+     * @brief 阻断跨域重定向，避免 Authorization 被带到其他主机。
+     */
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let current = task.originalRequest?.url, let next = newRequest.url, originOf(current) == originOf(next) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(newRequest)
+    }
+
+    /**
+     * @brief 重组 UTF-8 并按 32 毫秒推送。
+     */
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let requestId = dataTask.taskDescription ?? ""
+        queue.sync {
+            var pendingBytes = pending[requestId] ?? Data()
+            pendingBytes.append(data)
+            let (text, rest) = decodeComplete(pendingBytes)
+            pending[requestId] = rest
+            buffers[requestId, default: ""].append(text)
+            let last = lastEmit[requestId] ?? .distantPast
+            if Date().timeIntervalSince(last) >= 0.032, let chunk = buffers[requestId], !chunk.isEmpty {
+                buffers[requestId] = ""
+                lastEmit[requestId] = Date()
+                onEvent?(requestId, "CHUNK", 200, chunk, -1, nil, nil)
+            }
+        }
+    }
+
+    /**
+     * @brief 结束或报错。
+     */
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let requestId = task.taskDescription ?? ""
+        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        if let error {
+            onEvent?(requestId, "ERROR", status, nil, -1, "ERR_LLM_TIMEOUT", error.localizedDescription)
+        } else {
+            queue.sync {
+                if let chunk = buffers[requestId], !chunk.isEmpty {
+                    onEvent?(requestId, "CHUNK", status, chunk, -1, nil, nil)
+                }
+            }
+            onEvent?(requestId, "COMPLETE", status, nil, -1, nil, nil)
+        }
+    }
+
+    /**
+     * @brief 取出 scheme、host 与端口。
+     */
+    private func originOf(_ url: URL) -> String? {
+        guard let scheme = url.scheme, let host = url.host else { return nil }
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+
+    /**
+     * @brief 判断是否为显式放行的局域网地址。
+     */
+    private func isLan(_ url: URL) -> Bool {
+        guard let host = url.host else { return false }
+        return host.hasPrefix("10.") || host.hasPrefix("192.168.") || host.hasPrefix("172.")
+    }
+
+    /**
+     * @brief 保留尾部不完整 UTF-8 字节。
+     */
+    private func decodeComplete(_ data: Data) -> (String, Data) {
+        var end = data.count
+        var index = data.count - 1
+        var cont = 0
+        while index >= 0 && data[index] & 0xC0 == 0x80 && cont < 3 {
+            index -= 1
+            cont += 1
+        }
+        if index >= 0 {
+            let lead = data[index]
+            let need: Int
+            if lead & 0x80 == 0 { need = 1 }
+            else if lead & 0xE0 == 0xC0 { need = 2 }
+            else if lead & 0xF0 == 0xE0 { need = 3 }
+            else if lead & 0xF8 == 0xF0 { need = 4 }
+            else { need = 1 }
+            if data.count - index < need { end = index }
+        }
+        guard end > 0 else { return ("", data) }
+        let text = String(data: data.prefix(end), encoding: .utf8) ?? ""
+        return (text, data.suffix(data.count - end))
+    }
+}
