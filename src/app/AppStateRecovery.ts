@@ -1,20 +1,35 @@
 /**
  * @file src/app/AppStateRecovery.ts
- * @brief 监听前后台切换。退到后台后若会话仍在流式阶段，回到前台提示续跑。
+ * @brief 回到前台时，只中断已经空闲过久的流式或工具阶段。
  */
 
 import { AppState } from 'react-native';
-import { useAgentSessionStore } from '../store/useAgentSessionStore';
+import { agentActivity, useAgentSessionStore } from '../store/useAgentSessionStore';
+
+const IDLE_MS = 45_000;
 
 /**
- * @brief 注册前后台监听。
+ * @brief 注册前后台监听。审批等待不被这次回到前台取消。
  * @returns 取消函数。
  */
 export function bindAppStateRecovery(): () => void {
   const subscription = AppState.addEventListener('change', state => {
-    const session = useAgentSessionStore.getState().session;
-    if (state === 'active' && session && (session.phase === 'STREAMING_MODEL' || session.phase === 'EXECUTING_TOOLS' || session.interrupted)) {
-      useAgentSessionStore.getState().markInterrupted();
+    if (state !== 'active') {
+      return;
+    }
+    const store = useAgentSessionStore.getState();
+    const session = store.session;
+    if (!session || session.phase === 'AWAITING_APPROVAL') {
+      return;
+    }
+    const live = session.phase === 'STREAMING_MODEL' || session.phase === 'EXECUTING_TOOLS';
+    if (live && Date.now() - agentActivity.at > IDLE_MS) {
+      store.cancel();
+      store.markInterrupted();
+      return;
+    }
+    if (session.interrupted) {
+      store.markInterrupted();
     }
   });
   return () => subscription.remove();
