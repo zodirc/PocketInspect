@@ -15,9 +15,9 @@ export class ScriptedLlmTransport implements LlmTransportPort {
 
   /**
    * @brief 创建脚本传输。
-   * @param script 按调用序号返回事件，requestId 会被覆盖为真实值。
+   * @param script 按调用序号返回事件，可以先等待再返回。requestId 会被覆盖为真实值。
    */
-  constructor(private readonly script: (request: LlmStreamRequest, index: number) => LlmStreamEvent[]) {}
+  constructor(private readonly script: (request: LlmStreamRequest, index: number) => LlmStreamEvent[] | Promise<LlmStreamEvent[]>) {}
 
   /**
    * @brief 记录脱敏后的凭据，不保留明文。
@@ -48,7 +48,7 @@ export class ScriptedLlmTransport implements LlmTransportPort {
   async startStream(request: LlmStreamRequest) {
     const index = this.requests.length;
     this.requests.push(request);
-    const events = this.script(request, index);
+    const events = await this.script(request, index);
     for (const event of events) {
       for (const listener of this.listeners) {
         listener({ ...event, requestId: request.requestId });

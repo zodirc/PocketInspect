@@ -12,15 +12,16 @@ import { INTERRUPTED_TOOL_CONTENT } from '../../src/domain/agent/context/repair'
 import { DiagnosticMemoryManager } from '../../src/domain/agent/memory/DiagnosticMemoryManager';
 import { PrivacySanitizer } from '../../src/domain/agent/privacy/PrivacySanitizer';
 import { DiagnosticAgentRunner } from '../../src/domain/agent/runner/DiagnosticAgentRunner';
+import { baselineCapturedAtMsFor } from '../../src/store/useAgentSessionStore';
 import { DOOM_LOOP_MESSAGE } from '../../src/domain/agent/runner/DoomLoopGuard';
 import { evaluateHostPolicy, parseHttpTarget } from '../../src/domain/capabilities/tools/targetPolicy';
 import { MemoryReportStorage } from '../../src/services/native/memoryStorage';
-import type { AgentMessage } from '../../src/types/agent';
+import type { AgentMessage, DiagnosticSession } from '../../src/types/agent';
 import type { LlmStreamRequest } from '../../src/services/native/ports';
 import { UnifiedLlmClient } from '../../src/domain/llm/UnifiedLlmClient';
 import { sha256Hex } from '../../src/utils/sha256';
 import { facts, openAiProfile, rawDevice } from '../helpers/fixtures';
-import { openAiSse, ScriptedLlmTransport } from '../helpers/scriptedTransport';
+import { errorEvents, openAiSse, ScriptedLlmTransport } from '../helpers/scriptedTransport';
 
 describe('Agent 确定性回放', () => {
   /**
@@ -65,7 +66,7 @@ describe('Agent 确定性回放', () => {
   /**
    * @brief 静态系统提示不随动态备忘变化。
    */
-  test('静态前缀字节稳定，孤立工具调用会被补齐', () => {
+  test('静态前缀字节稳定，孤立工具调用会被补齐', async () => {
     const { registry } = buildTools();
     const assembler = new ContextAssembler(registry);
     const session = blankSession();
@@ -83,6 +84,12 @@ describe('Agent 确定性回放', () => {
     expect(first.messages[1].content).not.toBe(second.messages[1].content);
     const tool = first.messages.find(message => message.role === 'tool');
     expect(tool && 'content' in tool ? tool.content : '').toBe(INTERRUPTED_TOOL_CONTENT);
+    expect(session.messages.some(message => message.role === 'tool')).toBe(false);
+    const changed = await assembler.compactIfNeeded(session, 128_000, async () => {
+      throw new Error('未超预算不应摘要');
+    });
+    expect(changed).toBe(false);
+    expect(session.messages).toHaveLength(1);
   });
 
   /**
@@ -250,6 +257,182 @@ describe('Agent 确定性回放', () => {
     expect(session.conclusion?.rootCauseTitle).toBe('设备当前离线');
     expect(transport.requests).toHaveLength(0);
   });
+
+  /**
+   * @brief 传输层报离线时给出本地结论，而不是失败阶段。
+   */
+  test('传输返回 ERR_OFFLINE 时走本地结论', async () => {
+    const storage = new MemoryReportStorage();
+    const memory = new DiagnosticMemoryManager(storage);
+    const bridge: { current: ToolSessionView } = { current: { plan: [] } };
+    const transport = new ScriptedLlmTransport(() => errorEvents(0, 'ERR_OFFLINE'));
+    const runner = new DiagnosticAgentRunner({
+      registry: createDiagnosticTools({
+        gateway: emptyGateway(storage),
+        reports: new ReportRepository(storage),
+        baselines: memory,
+        notes: memory,
+        session: () => bridge.current,
+      }),
+      llm: new UnifiedLlmClient(transport),
+      memory,
+      routing: { primaryProfile: openAiProfile() },
+      sessionBridge: bridge,
+      isOnline: () => true,
+      requestApproval: async () => [],
+    });
+    const session = await runner.runTurn(runner.createSession({ title: '中途离线' }), '继续看一下');
+    expect(session.phase).toBe('COMPLETED');
+    expect(session.failure).toBeUndefined();
+    expect(session.conclusion?.rootCauseTitle).toBe('设备当前离线');
+    expect(session.conclusion?.summary).toContain('传输时网络不可达');
+  });
+
+  test('流式期间的纠偏在结论落定前进入下一轮', async () => {
+    const storage = new MemoryReportStorage();
+    const memory = new DiagnosticMemoryManager(storage);
+    const bridge: { current: ToolSessionView } = { current: { plan: [] } };
+    const conclusion = (title: string) =>
+      openAiSse([
+        {
+          choices: [
+            {
+              delta: {
+                content: `{"rootCauseTitle":"${title}","confidence":"HIGH","summary":"只根据已有证据","verifiedEvidenceIds":[],"remediations":[{"step":"保持观察","scope":"DEVICE_USER"}]}`,
+              },
+            },
+          ],
+        },
+        '[DONE]',
+      ]);
+    const held: { session: DiagnosticSession | null } = { session: null };
+    const runner = new DiagnosticAgentRunner({
+      registry: createDiagnosticTools({
+        gateway: emptyGateway(storage),
+        reports: new ReportRepository(storage),
+        baselines: memory,
+        notes: memory,
+        session: () => bridge.current,
+      }),
+      llm: new UnifiedLlmClient(
+        new ScriptedLlmTransport((_request, index) => {
+          if (index === 0 && held.session) {
+            const snapshot = { ...held.session, pendingSteer: [] as string[] };
+            runner.steer(snapshot, '补充：网关也超时');
+          }
+          return conclusion(index === 0 ? '先下的结论' : '对端没有监听');
+        }),
+      ),
+      memory,
+      routing: { primaryProfile: openAiProfile() },
+      sessionBridge: bridge,
+      isOnline: () => true,
+      requestApproval: async () => [],
+    });
+    const session = runner.createSession({ title: '纠偏' });
+    held.session = session;
+    await runner.runTurn(session, '网络慢');
+    expect(session.messages.some(message => message.role === 'user' && message.content === '补充：网关也超时')).toBe(true);
+    expect(session.conclusion?.rootCauseTitle).toBe('对端没有监听');
+  });
+
+  test('后一轮替换前一轮后，取消和纠偏仍落在当前会话', async () => {
+    const storage = new MemoryReportStorage();
+    const memory = new DiagnosticMemoryManager(storage);
+    const bridge: { current: ToolSessionView } = { current: { plan: [] } };
+    const pending: Array<(events: ReturnType<typeof openAiSse>) => void> = [];
+    const conclusion = (title: string) =>
+      openAiSse([
+        {
+          choices: [
+            {
+              delta: {
+                content: `{"rootCauseTitle":"${title}","confidence":"HIGH","summary":"只根据已有证据","verifiedEvidenceIds":[],"remediations":[{"step":"保持观察","scope":"DEVICE_USER"}]}`,
+              },
+            },
+          ],
+        },
+        '[DONE]',
+      ]);
+    const runner = new DiagnosticAgentRunner({
+      registry: createDiagnosticTools({
+        gateway: emptyGateway(storage),
+        reports: new ReportRepository(storage),
+        baselines: memory,
+        notes: memory,
+        session: () => bridge.current,
+      }),
+      llm: new UnifiedLlmClient(new ScriptedLlmTransport(() => new Promise(resolve => pending.push(resolve)))),
+      memory,
+      routing: { primaryProfile: openAiProfile() },
+      sessionBridge: bridge,
+      isOnline: () => true,
+      requestApproval: async () => [],
+    });
+    const session = runner.createSession({ title: '重叠' });
+    const first = runner.runTurn(session, '网络慢');
+    await waitUntil(() => pending.length === 1 && runner.activeSession(session.id) === session);
+    const snapshot = { ...session, pendingSteer: [] as string[] };
+    runner.cancel(snapshot);
+    expect(session.phase).toBe('CANCELLED');
+    expect(session.interrupted).toBe(true);
+    expect(snapshot.phase).not.toBe('CANCELLED');
+    const copy = { ...session, messages: [...session.messages], pendingSteer: [] as string[], pendingApprovals: [] as never[] };
+    const second = runner.runTurn(copy, '继续');
+    expect(runner.activeSession(session.id)).toBe(copy);
+    expect(runner.wasSuperseded(session)).toBe(true);
+    runner.steer({ ...copy, pendingSteer: [] }, '仍写回当前轮');
+    expect(copy.pendingSteer).toEqual(['仍写回当前轮']);
+    pending[0]?.(conclusion('先下的结论'));
+    await first;
+    await waitUntil(() => pending.length >= 2);
+    pending[1]?.(conclusion('对端没有监听'));
+    await waitUntil(() => pending.length >= 3);
+    pending[2]?.(conclusion('对端没有监听'));
+    await second;
+    expect(copy.messages.some(message => message.content === '仍写回当前轮')).toBe(true);
+    expect(copy.conclusion?.rootCauseTitle).toBe('对端没有监听');
+    expect(runner.activeSession(session.id)).toBeNull();
+  });
+
+  test('超过 60 秒的现场快照不进入会话，导入报告仍保留', () => {
+    const storage = new MemoryReportStorage();
+    const memory = new DiagnosticMemoryManager(storage);
+    const bridge: { current: ToolSessionView } = { current: { plan: [] } };
+    const runner = new DiagnosticAgentRunner({
+      registry: createDiagnosticTools({
+        gateway: emptyGateway(storage),
+        reports: new ReportRepository(storage),
+        baselines: memory,
+        notes: memory,
+        session: () => bridge.current,
+      }),
+      llm: new UnifiedLlmClient(new ScriptedLlmTransport(() => [])),
+      memory,
+      routing: { primaryProfile: openAiProfile() },
+      sessionBridge: bridge,
+      isOnline: () => true,
+      requestApproval: async () => [],
+    });
+    const stale = runner.createSession({
+      title: '旧快照',
+      baselineFacts: facts(true),
+      baselineSummary: '两分钟前',
+      baselineCapturedAtMs: baselineCapturedAtMsFor({
+        hasFacts: true,
+        createdAtIso: new Date(Date.now() - 120_000).toISOString(),
+        imported: false,
+      }),
+    });
+    expect(stale.baselineFacts).toBeUndefined();
+    const imported = runner.createSession({
+      title: '导入',
+      baselineFacts: facts(true),
+      baselineSummary: '导入报告 样本 / HEALTHY',
+      baselineCapturedAtMs: baselineCapturedAtMsFor({ hasFacts: true, createdAtIso: '2020-01-01T00:00:00.000Z', imported: true }),
+    });
+    expect(imported.baselineFacts?.network.isConnected).toBe(true);
+  });
 });
 
 /**
@@ -392,4 +575,18 @@ function blankSession() {
  */
 function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/**
+ * @brief 等到条件成立。用于脚本传输把请求挂起之后。
+ * @param predicate 条件。
+ */
+async function waitUntil(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (predicate()) {
+      return;
+    }
+    await delay(0);
+  }
+  throw new Error('条件未在预期内成立');
 }
