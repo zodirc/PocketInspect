@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { perfRing } from '../services/native/perfRing';
 
 /**
  * @brief 错误边界状态。
@@ -26,6 +27,19 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Boun
    */
   static getDerivedStateFromError(error: Error): BoundaryState {
     return { message: error.message };
+  }
+
+  /**
+   * @brief 把渲染异常记进本机性能环，不上传。
+   */
+  componentDidCatch(): void {
+    perfRing.record({
+      name: 'js.render_error',
+      durationMs: 0,
+      ok: false,
+      errorCode: 'ERR_RENDER',
+      at: new Date().toISOString(),
+    });
   }
 
   /**

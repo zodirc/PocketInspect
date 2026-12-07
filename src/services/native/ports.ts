@@ -160,6 +160,7 @@ export interface NativeGateway {
   inspector: PlatformInspectorPort;
   storage: ReportStoragePort;
   llm: LlmTransportPort;
+  dispose?: () => void;
 }
 
 /**
