@@ -9,8 +9,10 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { createNativeGateway } from '../services/native/createNativeGateway';
+import { perfRing } from '../services/native/perfRing';
 import { bindAppStateRecovery } from './AppStateRecovery';
 import { ErrorBoundary } from './ErrorBoundary';
+import { bindFrameHitchMonitor } from './frameHitch';
 import type { RootStackParamList, TabParamList } from './navigation';
 import { createAppRuntime } from './runtime';
 import { InspectorDetailScreen } from '../screens/InspectorDetailScreen';
@@ -21,6 +23,8 @@ import { ReportDetailScreen } from '../screens/ReportDetailScreen';
 import { WorkbenchScreen } from '../screens/WorkbenchScreen';
 import { useAgentSessionStore } from '../store/useAgentSessionStore';
 import { useInspectStore } from '../store/useInspectStore';
+import { useProbeProgressStore } from '../store/useProbeProgressStore';
+import { useWorkspaceStore } from '../store/useWorkspaceStore';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<TabParamList>();
@@ -48,10 +52,55 @@ export function App() {
   const bindInspect = useInspectStore(state => state.bind);
   const bindAgent = useAgentSessionStore(state => state.bind);
   useEffect(() => {
-    const runtime = createAppRuntime(createNativeGateway());
+    const began = Date.now();
+    let disposed = false;
+    const gateway = createNativeGateway({
+      onProbeProgress: event => useProbeProgressStore.getState().setCurrent(event),
+    });
+    const runtime = createAppRuntime(gateway);
     bindInspect(runtime);
     bindAgent(runtime);
-    return bindAppStateRecovery();
+    const startup = {
+      name: 'startup.runtime',
+      durationMs: Date.now() - began,
+      ok: true,
+      errorCode: null,
+      at: new Date().toISOString(),
+    };
+    void useWorkspaceStore.getState().bind(runtime);
+    perfRing.attachWriter(async json => {
+      await gateway.storage.writeJsonDocument('memory', 'perf_ring.json', json);
+    });
+    let stopHitch: () => void = () => undefined;
+    const stopRecovery = bindAppStateRecovery();
+    const arm = () => {
+      if (disposed) {
+        return;
+      }
+      perfRing.record(startup);
+      stopHitch = bindFrameHitchMonitor(durationMs => {
+        perfRing.record({ name: 'js.hitch', durationMs, ok: true, errorCode: null, at: new Date().toISOString() });
+      });
+    };
+    void gateway.storage
+      .readJsonDocument('memory', 'perf_ring.json')
+      .then(raw => {
+        if (disposed) {
+          return;
+        }
+        perfRing.hydrate(raw);
+        arm();
+      })
+      .catch(() => {
+        arm();
+      });
+    return () => {
+      disposed = true;
+      stopHitch();
+      stopRecovery();
+      void perfRing.flush();
+      gateway.dispose?.();
+    };
   }, [bindInspect, bindAgent]);
   return (
     <ErrorBoundary>
