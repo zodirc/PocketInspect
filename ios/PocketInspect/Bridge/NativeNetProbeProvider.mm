@@ -1,17 +1,41 @@
 /**
  * @file ios/PocketInspect/Bridge/NativeNetProbeProvider.mm
- * @brief 把共享 C++ 探测核心暴露为 NativeNetProbe。完整 CxxSpec 继承由 Codegen 基类接入。
+ * @brief 把 NativeNetProbe 注册成纯 C++ TurboModule，resolveDns 与 probeTcpBatch 进入探测核心。
  */
 
-#include <string>
-#include <vector>
+#import <Foundation/Foundation.h>
+#import <ReactCommon/CxxTurboModuleUtils.h>
+#import <ReactCommon/RCTTurboModule.h>
 
-#include "../../../shared/cpp/turbomodule/NativeNetProbeModule.h"
+#include "NativeNetProbe.h"
 
 /**
- * @brief 供 Codegen provider 调用的 C 接口占位，避免在桥接头里扩散 JSI 类型。
+ * @brief Codegen modulesProvider 按类名 NativeNetProbeProvider 实例化。
  */
-extern "C" void PocketInspectNetProbeAnchor(void) {
-  pocketinspect::CancelToken cancel;
-  (void)pocketinspect::nativeResolveDns(std::vector<std::string>{"localhost"}, 1000, &cancel);
+@interface NativeNetProbeProvider : NSObject <RCTModuleProvider>
+@end
+
+@implementation NativeNetProbeProvider
+
+/**
+ * @brief 类加载时写入全局 C++ 模块表，优先于 ObjC 查找。
+ */
++ (void)load {
+  facebook::react::registerCxxModuleToGlobalModuleMap(
+      std::string(facebook::react::NativeNetProbe::kModuleName),
+      [](std::shared_ptr<facebook::react::CallInvoker> jsInvoker) {
+        return facebook::react::createNativeNetProbeModule(std::move(jsInvoker));
+      });
 }
+
+/**
+ * @brief 全局表未命中时仍返回同一个 C++ 模块。
+ * @param params ObjC 初始化参数，只使用 jsInvoker。
+ * @return NativeNetProbe。
+ */
+- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
+    (const facebook::react::ObjCTurboModule::InitParams &)params {
+  return facebook::react::createNativeNetProbeModule(params.jsInvoker);
+}
+
+@end
