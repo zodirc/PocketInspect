@@ -15,6 +15,7 @@ export const STATIC_SYSTEM_PROMPT = [
   '涉及两步以上的问题，先调用 update_investigation_plan 维护假设，再选择探测工具。',
   '只读探测可以在同一轮并发提出，但不要重复完全相同的参数。',
   '收敛时用一个 json 代码块输出根因，字段为 rootCauseTitle、confidence、summary、verifiedEvidenceIds、remediations。',
+  '可选地在同一 json 中增加 blocks，最多 8 项：text 的 text 不超过 200 字；evidence_ref 与 timing 只填已有 artifactId，timing 不得自报毫秒；choice 的 choiceId 只能是 retest_baseline、open_report 或 continue，label 不超过 40 字。',
   'confidence 只能是 HIGH、MEDIUM 或 LOW。remediations 每项包含 step 与 scope，scope 取 DEVICE_USER、NETWORK_ADMIN 或 SERVER_SIDE。',
   '若沙箱限制导致无法实锤，confidence 不得标为 HIGH，并在 summary 说明边界。',
 ].join('\n');

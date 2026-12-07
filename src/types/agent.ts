@@ -97,6 +97,21 @@ export interface ToolExecutionOutcome<TArtifact = unknown> {
 export type RemediationScope = 'DEVICE_USER' | 'NETWORK_ADMIN' | 'SERVER_SIDE';
 
 /**
+ * @brief 结论卡上允许的本地动作。这些动作不新增工具。
+ */
+export type ConclusionChoiceId = 'retest_baseline' | 'open_report' | 'continue';
+
+/**
+ * @brief 模型可选附带的展示块。毫秒数只能来自已有证据，不能由模型填写。
+ */
+export type ConclusionBlock =
+  | { type: 'text'; text: string }
+  | { type: 'evidence_ref'; artifactId: string }
+  | { type: 'timing'; artifactId: string }
+  | { type: 'choice'; choiceId: ConclusionChoiceId; label: string }
+  | { type: 'fallback'; text: string };
+
+/**
  * @brief 根因结论卡。
  */
 export interface RootCauseConclusion {
@@ -105,6 +120,7 @@ export interface RootCauseConclusion {
   summary: string;
   verifiedEvidenceIds: string[];
   remediations: Array<{ step: string; scope: RemediationScope }>;
+  blocks?: ConclusionBlock[];
 }
 
 /**
@@ -168,6 +184,7 @@ export interface DiagnosticSession {
   usage: { inputTokens: number; outputTokens: number };
   iteration: number;
   conclusion?: RootCauseConclusion;
+  reportId?: string;
   failure?: DiagnosticError;
   interrupted: boolean;
   anchoredSummary?: string;
