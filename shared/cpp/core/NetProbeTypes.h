@@ -6,10 +6,16 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace pocketinspect {
+
+/**
+ * @brief 单个探测项完成后的进度回调。index 从 0 起，表示刚完成的那一项。
+ */
+using ProbeProgress = std::function<void(int index, int total, const std::string& label)>;
 
 /**
  * @brief 单域名解析结果。

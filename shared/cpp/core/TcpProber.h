@@ -24,8 +24,13 @@ TcpProbeItem probeTcp(const TcpTarget& target, int timeoutMs, CancelToken* cance
  * @param targets 目标列表。
  * @param timeoutMs 单次超时。
  * @param cancel 取消标记。
+ * @param progress 每完成一个目标后回调，默认为空。
  * @return 结果列表。
  */
-std::vector<TcpProbeItem> probeTcpBatch(const std::vector<TcpTarget>& targets, int timeoutMs, CancelToken* cancel);
+std::vector<TcpProbeItem> probeTcpBatch(
+    const std::vector<TcpTarget>& targets,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress = {});
 
 }  // namespace pocketinspect

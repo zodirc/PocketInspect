@@ -11,6 +11,7 @@
 
 using pocketinspect::CancelToken;
 using pocketinspect::resolveHost;
+using pocketinspect::resolveHosts;
 
 /**
  * @brief localhost 应解析出回环地址。
@@ -42,4 +43,22 @@ TEST(DnsResolver, CancelledToken) {
   const auto item = resolveHost("localhost", 2000, &cancel);
   EXPECT_FALSE(item.success);
   EXPECT_EQ(item.errorCode, std::string("ERR_TIMEOUT"));
+}
+
+/**
+ * @brief 一批只有一个主机时，进度回调恰好一次，下标从 0 开始。
+ */
+TEST(DnsResolver, ProgressOnce) {
+  int calls = 0;
+  int seenIndex = -1;
+  int seenTotal = -1;
+  const auto items = resolveHosts({"localhost"}, 2000, nullptr, [&](int index, int total, const std::string&) {
+    calls += 1;
+    seenIndex = index;
+    seenTotal = total;
+  });
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(seenIndex, 0);
+  EXPECT_EQ(seenTotal, 1);
+  EXPECT_EQ(items.size(), static_cast<std::size_t>(1));
 }

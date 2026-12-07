@@ -25,8 +25,13 @@ DnsProbeItem resolveHost(const std::string& host, int timeoutMs, CancelToken* ca
  * @param hosts 主机列表。
  * @param timeoutMs 每个主机的超时。
  * @param cancel 取消标记。
+ * @param progress 每完成一个主机后回调，默认为空。
  * @return 与输入顺序一致的结果。
  */
-std::vector<DnsProbeItem> resolveHosts(const std::vector<std::string>& hosts, int timeoutMs, CancelToken* cancel);
+std::vector<DnsProbeItem> resolveHosts(
+    const std::vector<std::string>& hosts,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress = {});
 
 }  // namespace pocketinspect

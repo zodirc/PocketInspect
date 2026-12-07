@@ -15,6 +15,7 @@ using pocketinspect::BoundedThreadPool;
 using pocketinspect::CancelToken;
 using pocketinspect::TcpTarget;
 using pocketinspect::probeTcp;
+using pocketinspect::probeTcpBatch;
 
 /**
  * @brief 连接未监听端口应立刻得到拒绝，而不是一直等到超时。
@@ -62,4 +63,14 @@ TEST(BoundedThreadPool, RunsQueuedWork) {
   pool.shutdown();
   EXPECT_EQ(done.load(), 8);
   EXPECT_EQ(pool.workerCount(), static_cast<std::size_t>(4));
+}
+
+/**
+ * @brief 空批次不触发进度回调。
+ */
+TEST(TcpProber, EmptyBatchNoProgress) {
+  int calls = 0;
+  const auto items = probeTcpBatch({}, 100, nullptr, [&](int, int, const std::string&) { calls += 1; });
+  EXPECT_EQ(calls, 0);
+  EXPECT_TRUE(items.empty());
 }

@@ -231,27 +231,30 @@ public:
 
 protected:
   NativeNetProbeCxxSpec(std::shared_ptr<CallInvoker> jsInvoker) : TurboModule(std::string{NativeNetProbeCxxSpec::kModuleName}, jsInvoker) {
-    methodMap_["resolveDns"] = MethodMetadata {.argCount = 2, .invoker = __resolveDns};
-    methodMap_["probeTcpBatch"] = MethodMetadata {.argCount = 2, .invoker = __probeTcpBatch};
+    methodMap_["resolveDns"] = MethodMetadata {.argCount = 3, .invoker = __resolveDns};
+    methodMap_["probeTcpBatch"] = MethodMetadata {.argCount = 3, .invoker = __probeTcpBatch};
+    eventEmitterMap_["onProbeProgress"] = std::make_shared<AsyncEventEmitter<jsi::Value>>();
   }
   
 private:
   static jsi::Value __resolveDns(jsi::Runtime &rt, TurboModule &turboModule, const jsi::Value* args, size_t count) {
     static_assert(
-      bridging::getParameterCount(&T::resolveDns) == 3,
-      "Expected resolveDns(...) to have 3 parameters");
+      bridging::getParameterCount(&T::resolveDns) == 4,
+      "Expected resolveDns(...) to have 4 parameters");
     return bridging::callFromJs<jsi::Value>(rt, &T::resolveDns,  static_cast<NativeNetProbeCxxSpec*>(&turboModule)->jsInvoker_, static_cast<T*>(&turboModule),
-      count <= 0 ? throw jsi::JSError(rt, "Expected argument in position 0 to be passed") : args[0].asObject(rt).asArray(rt),
-      count <= 1 ? throw jsi::JSError(rt, "Expected argument in position 1 to be passed") : args[1].asNumber());
+      count <= 0 ? throw jsi::JSError(rt, "Expected argument in position 0 to be passed") : args[0].asString(rt),
+      count <= 1 ? throw jsi::JSError(rt, "Expected argument in position 1 to be passed") : args[1].asObject(rt).asArray(rt),
+      count <= 2 ? throw jsi::JSError(rt, "Expected argument in position 2 to be passed") : args[2].asNumber());
   }
 
   static jsi::Value __probeTcpBatch(jsi::Runtime &rt, TurboModule &turboModule, const jsi::Value* args, size_t count) {
     static_assert(
-      bridging::getParameterCount(&T::probeTcpBatch) == 3,
-      "Expected probeTcpBatch(...) to have 3 parameters");
+      bridging::getParameterCount(&T::probeTcpBatch) == 4,
+      "Expected probeTcpBatch(...) to have 4 parameters");
     return bridging::callFromJs<jsi::Value>(rt, &T::probeTcpBatch,  static_cast<NativeNetProbeCxxSpec*>(&turboModule)->jsInvoker_, static_cast<T*>(&turboModule),
-      count <= 0 ? throw jsi::JSError(rt, "Expected argument in position 0 to be passed") : args[0].asObject(rt).asArray(rt),
-      count <= 1 ? throw jsi::JSError(rt, "Expected argument in position 1 to be passed") : args[1].asNumber());
+      count <= 0 ? throw jsi::JSError(rt, "Expected argument in position 0 to be passed") : args[0].asString(rt),
+      count <= 1 ? throw jsi::JSError(rt, "Expected argument in position 1 to be passed") : args[1].asObject(rt).asArray(rt),
+      count <= 2 ? throw jsi::JSError(rt, "Expected argument in position 2 to be passed") : args[2].asNumber());
   }
 };
 

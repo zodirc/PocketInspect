@@ -2,7 +2,7 @@
  * @file specs/NativeNetProbe.ts
  * @brief Pure C++ TurboModule 契约：POSIX DNS 计时与非阻塞 TCP RTT。
  */
-import type { TurboModule } from 'react-native';
+import type { CodegenTypes, TurboModule } from 'react-native';
 import { TurboModuleRegistry } from 'react-native';
 
 /**
@@ -41,14 +41,27 @@ export interface TcpProbeItem {
 }
 
 /**
- * @brief NativeNetProbe 模块规格。
+ * @brief 单个探测项完成后的进度。index 从 0 起。
+ */
+export interface ProbeProgressEvent {
+  readonly requestId: string;
+  readonly kind: string;
+  readonly index: number;
+  readonly total: number;
+  readonly label: string;
+}
+
+/**
+ * @brief NativeNetProbe 模块规格。requestId 放在第一位，用来区分并发批次。
  */
 export interface Spec extends TurboModule {
-  resolveDns(hosts: ReadonlyArray<string>, timeoutMs: number): Promise<ReadonlyArray<DnsProbeItem>>;
+  resolveDns(requestId: string, hosts: ReadonlyArray<string>, timeoutMs: number): Promise<ReadonlyArray<DnsProbeItem>>;
   probeTcpBatch(
+    requestId: string,
     targets: ReadonlyArray<TcpTargetInput>,
     timeoutMs: number,
   ): Promise<ReadonlyArray<TcpProbeItem>>;
+  readonly onProbeProgress: CodegenTypes.EventEmitter<ProbeProgressEvent>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('NativeNetProbe');

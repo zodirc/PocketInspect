@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cerrno>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace pocketinspect {
@@ -204,11 +205,19 @@ TcpProbeItem probeTcp(const TcpTarget& target, int timeoutMs, CancelToken* cance
   return item;
 }
 
-std::vector<TcpProbeItem> probeTcpBatch(const std::vector<TcpTarget>& targets, int timeoutMs, CancelToken* cancel) {
+std::vector<TcpProbeItem> probeTcpBatch(
+    const std::vector<TcpTarget>& targets,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress) {
   std::vector<TcpProbeItem> items;
   items.reserve(targets.size());
-  for (const auto& target : targets) {
-    items.push_back(probeTcp(target, timeoutMs, cancel));
+  const int total = static_cast<int>(targets.size());
+  for (size_t index = 0; index < targets.size(); ++index) {
+    items.push_back(probeTcp(targets[index], timeoutMs, cancel));
+    if (progress) {
+      progress(static_cast<int>(index), total, targets[index].host + ":" + std::to_string(targets[index].port));
+    }
   }
   return items;
 }

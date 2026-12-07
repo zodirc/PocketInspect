@@ -101,11 +101,19 @@ DnsProbeItem resolveHost(const std::string& host, int timeoutMs, CancelToken* ca
   return item;
 }
 
-std::vector<DnsProbeItem> resolveHosts(const std::vector<std::string>& hosts, int timeoutMs, CancelToken* cancel) {
+std::vector<DnsProbeItem> resolveHosts(
+    const std::vector<std::string>& hosts,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress) {
   std::vector<DnsProbeItem> items;
   items.reserve(hosts.size());
-  for (const auto& host : hosts) {
-    items.push_back(resolveHost(host, timeoutMs, cancel));
+  const int total = static_cast<int>(hosts.size());
+  for (size_t index = 0; index < hosts.size(); ++index) {
+    items.push_back(resolveHost(hosts[index], timeoutMs, cancel));
+    if (progress) {
+      progress(static_cast<int>(index), total, hosts[index]);
+    }
   }
   return items;
 }
