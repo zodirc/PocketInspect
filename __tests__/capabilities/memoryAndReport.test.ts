@@ -4,6 +4,7 @@
  */
 
 import { DiagnosticMemoryManager } from '../../src/domain/agent/memory/DiagnosticMemoryManager';
+import type { DiagnosticSession } from '../../src/types/agent';
 import { anchoredSummarize, microCompact } from '../../src/domain/agent/context/Compactor';
 import { renderReportMarkdown } from '../../src/domain/capabilities/report/MarkdownExporter';
 import { ReportRepository } from '../../src/domain/capabilities/report/ReportRepository';
@@ -71,6 +72,37 @@ describe('记忆、报告与错误分类', () => {
     expect(await repository.list()).toHaveLength(1);
     expect(await repository.export('rpt_newer', 'md')).toBe(true);
     expect(storage.exports[0]?.format).toBe('md');
+  });
+
+  test('历史摘要不采用证据里的同名字段', async () => {
+    const memory = new DiagnosticMemoryManager(new MemoryReportStorage());
+    const session = {
+      id: 'sess_list',
+      title: '含"引号"',
+      phase: 'COMPLETED',
+      messages: [{ id: 'msg', role: 'user', content: '{"id":"not-session","title":"证据标题"}', createdAtIso: 't' }],
+      artifacts: {},
+      plan: [],
+      grants: [],
+      pendingSteer: [],
+      pendingApprovals: [],
+      usage: { inputTokens: 0, outputTokens: 0 },
+      iteration: 0,
+      interrupted: false,
+      reportId: 'rpt_saved',
+      createdAtIso: '2026-12-07T00:00:00.000Z',
+      updatedAtIso: '2026-12-07T00:00:01.000Z',
+    } as DiagnosticSession;
+    await memory.saveSession(session);
+    await expect(memory.listSessions()).resolves.toEqual([
+      {
+        id: 'sess_list',
+        title: '含"引号"',
+        phase: 'COMPLETED',
+        updatedAtIso: '2026-12-07T00:00:01.000Z',
+        reportId: 'rpt_saved',
+      },
+    ]);
   });
 
   /**

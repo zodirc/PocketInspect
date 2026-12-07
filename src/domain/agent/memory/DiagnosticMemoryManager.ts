@@ -169,7 +169,7 @@ export class DiagnosticMemoryManager implements BaselineStore, DeviceNoteStore {
     const loaded: Array<{ key: string; updated: string }> = [];
     for (const key of keys) {
       const raw = await this.storage.readJsonDocument('sessions', key);
-      const updated = raw ? (JSON.parse(raw) as DiagnosticSession).updatedAtIso : '';
+      const updated = raw ? (readTopLevelString(raw, 'updatedAtIso') ?? '') : '';
       loaded.push({ key, updated });
     }
     loaded.sort((a, b) => a.updated.localeCompare(b.updated));
@@ -193,7 +193,7 @@ export class DiagnosticMemoryManager implements BaselineStore, DeviceNoteStore {
    * @brief 列出最近会话摘要。
    * @returns 按更新时间倒序的摘要。
    */
-  async listSessions(): Promise<Array<{ id: string; title: string; phase: string; updatedAtIso: string }>> {
+  async listSessions(): Promise<Array<{ id: string; title: string; phase: string; updatedAtIso: string; reportId?: string }>> {
     const keys = await this.storage.listDocumentKeys('sessions');
     const items = [];
     for (const key of keys) {
@@ -201,12 +201,22 @@ export class DiagnosticMemoryManager implements BaselineStore, DeviceNoteStore {
       if (!raw) {
         continue;
       }
-      const session = JSON.parse(raw) as DiagnosticSession;
+      const summary = {
+        id: readTopLevelString(raw, 'id'),
+        title: readTopLevelString(raw, 'title'),
+        phase: readTopLevelString(raw, 'phase'),
+        updatedAtIso: readTopLevelString(raw, 'updatedAtIso'),
+        reportId: readTopLevelString(raw, 'reportId'),
+      };
+      if (!summary.id || !summary.title || !summary.phase || !summary.updatedAtIso) {
+        continue;
+      }
       items.push({
-        id: session.id,
-        title: session.title,
-        phase: session.phase,
-        updatedAtIso: session.updatedAtIso,
+        id: summary.id,
+        title: summary.title,
+        phase: summary.phase,
+        updatedAtIso: summary.updatedAtIso,
+        reportId: summary.reportId,
       });
     }
     return items.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso));
@@ -257,4 +267,71 @@ function average(values: number[]): number {
     return 0;
   }
   return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+/**
+ * @brief 只读会话文档顶层的一个字符串字段，不展开消息和证据。
+ * @param raw 会话 JSON。
+ * @param key 顶层字段名。
+ * @returns 字段文本。没有则为空。
+ */
+function readTopLevelString(raw: string, key: string): string | undefined {
+  let depth = 0;
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (char === '"') {
+      const token = readJsonString(raw, index);
+      if (!token) {
+        return undefined;
+      }
+      index = token.next - 1;
+      if (depth === 1 && token.value === key) {
+        let cursor = token.next;
+        while (raw[cursor] === ' ' || raw[cursor] === '\n' || raw[cursor] === '\r' || raw[cursor] === '\t' || raw[cursor] === ':') {
+          cursor += 1;
+        }
+        if (raw[cursor] !== '"') {
+          return undefined;
+        }
+        return readJsonString(raw, cursor)?.value;
+      }
+      continue;
+    }
+    if (char === '{' || char === '[') {
+      depth += 1;
+    } else if (char === '}' || char === ']') {
+      depth -= 1;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * @brief 读取一个 JSON 字符串字面量。
+ * @param raw 原文。
+ * @param start 引号位置。
+ * @returns 文本和下一个下标。
+ */
+function readJsonString(raw: string, start: number): { value: string; next: number } | null {
+  if (raw[start] !== '"') {
+    return null;
+  }
+  let value = '';
+  for (let index = start + 1; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (char === '\\') {
+      const next = raw[index + 1];
+      if (next === undefined) {
+        return null;
+      }
+      value += next === 'n' ? '\n' : next === 't' ? '\t' : next;
+      index += 1;
+      continue;
+    }
+    if (char === '"') {
+      return { value, next: index + 1 };
+    }
+    value += char;
+  }
+  return null;
 }
