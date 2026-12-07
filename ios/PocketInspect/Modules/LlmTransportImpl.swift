@@ -73,6 +73,24 @@ final class LlmTransportImpl: NSObject, URLSessionDataDelegate {
     }
 
     /**
+     * @brief 凭据是否存在。
+     * @param profileId 配置标识。
+     * @return 是否已保存。
+     */
+    func hasCredential(profileId: String) -> Bool {
+        vault.load(profileId: profileId) != nil
+    }
+
+    /**
+     * @brief 删除凭据。
+     * @param profileId 配置标识。
+     * @return 是否删除成功。
+     */
+    func deleteCredential(profileId: String) -> Bool {
+        vault.delete(profileId: profileId)
+    }
+
+    /**
      * @brief 取消任务。
      */
     func cancel(requestId: String) {
@@ -169,5 +187,120 @@ final class LlmTransportImpl: NSObject, URLSessionDataDelegate {
         guard end > 0 else { return ("", data) }
         let text = String(data: data.prefix(end), encoding: .utf8) ?? ""
         return (text, data.suffix(data.count - end))
+    }
+}
+
+/**
+ * @brief 供 ObjC TurboModule 调用的流式传输入口。事件回调留在 ObjC 侧发到 JS。
+ */
+@objc(PILlmTransport)
+final class PILlmTransport: NSObject {
+    private let impl = LlmTransportImpl()
+
+    /**
+     * @brief 节流后的流式事件。参数依次为请求标识、事件类型、状态码、文本、Retry-After、错误码、错误信息。
+     */
+    @objc var onEvent: ((NSString, NSString, NSNumber, NSString?, NSNumber, NSString?, NSString?) -> Void)?
+
+    /**
+     * @brief 把 Swift 回调转成 ObjC block。
+     */
+    override init() {
+        super.init()
+        impl.onEvent = { [weak self] requestId, eventType, status, chunk, retry, code, message in
+            self?.onEvent?(
+                requestId as NSString,
+                eventType as NSString,
+                NSNumber(value: status),
+                chunk as NSString?,
+                NSNumber(value: retry),
+                code as NSString?,
+                message as NSString?
+            )
+        }
+    }
+
+    /**
+     * @brief 保存凭据。
+     * @param profileId 配置标识。
+     * @param allowedOrigin 绑定源站。
+     * @param allowPlainHttpLan 是否允许局域网明文。
+     * @param apiKey 明文密钥，调用后不保留在 JS。
+     * @return 掩码。
+     */
+    @objc func saveCredential(_ profileId: NSString, allowedOrigin: NSString, allowPlainHttpLan: Bool, apiKey: NSString) throws -> NSString {
+        try impl.saveCredential(
+            profileId: profileId as String,
+            allowedOrigin: allowedOrigin as String,
+            allowPlainHttpLan: allowPlainHttpLan,
+            apiKey: apiKey as String
+        ) as NSString
+    }
+
+    /**
+     * @brief 查询凭据。
+     * @param profileId 配置标识。
+     * @return 是否存在。
+     */
+    @objc func hasCredential(_ profileId: NSString) -> Bool {
+        impl.hasCredential(profileId: profileId as String)
+    }
+
+    /**
+     * @brief 删除凭据。
+     * @param profileId 配置标识。
+     * @return 是否删除。
+     */
+    @objc func deleteCredential(_ profileId: NSString) -> Bool {
+        impl.deleteCredential(profileId: profileId as String)
+    }
+
+    /**
+     * @brief 启动流。失败通过 onEvent 回报。
+     * @param requestId 请求标识。
+     * @param profileId 配置标识。
+     * @param endpointUrl 端点。
+     * @param authHeaderName 鉴权头。
+     * @param authSchemePrefix 鉴权前缀。
+     * @param extraHeadersJson 附加头 JSON。
+     * @param bodyJson 请求体。
+     * @param connectTimeoutMs 连接超时。
+     * @param idleReadTimeoutMs 读空闲超时。
+     */
+    @objc func begin(
+        _ requestId: NSString,
+        profileId: NSString,
+        endpointUrl: NSString,
+        authHeaderName: NSString,
+        authSchemePrefix: NSString,
+        extraHeadersJson: NSString,
+        bodyJson: NSString,
+        connectTimeoutMs: NSNumber,
+        idleReadTimeoutMs: NSNumber
+    ) {
+        let request = LlmStreamRequest(
+            requestId: requestId as String,
+            profileId: profileId as String,
+            endpointUrl: endpointUrl as String,
+            authHeaderName: authHeaderName as String,
+            authSchemePrefix: authSchemePrefix as String,
+            extraHeadersJson: extraHeadersJson as String,
+            bodyJson: bodyJson as String,
+            connectTimeoutMs: connectTimeoutMs.intValue,
+            idleReadTimeoutMs: idleReadTimeoutMs.intValue
+        )
+        do {
+            try impl.start(request: request)
+        } catch {
+            onEvent?(requestId, "ERROR", 0, nil, NSNumber(value: -1), "ERR_LLM_BAD_REQUEST", error.localizedDescription as NSString)
+        }
+    }
+
+    /**
+     * @brief 取消流。
+     * @param requestId 请求标识。
+     */
+    @objc func cancel(_ requestId: NSString) {
+        impl.cancel(requestId: requestId as String)
     }
 }
