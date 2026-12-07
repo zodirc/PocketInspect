@@ -60,11 +60,17 @@ final class LlmTransportImpl: NSObject, URLSessionDataDelegate {
         var http = URLRequest(url: url)
         http.httpMethod = "POST"
         http.httpBody = request.bodyJson.data(using: .utf8)
+        applyExtraHeaders(&http, json: request.extraHeadersJson, authHeaderName: request.authHeaderName)
         if request.authHeaderName != "NONE" {
             http.setValue(request.authSchemePrefix + apiKey, forHTTPHeaderField: request.authHeaderName)
         }
-        http.timeoutInterval = Double(request.idleReadTimeoutMs) / 1000
-        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        let idle = Double(max(request.idleReadTimeoutMs, 1)) / 1000
+        let resource = Double(max(request.connectTimeoutMs + request.idleReadTimeoutMs, 1)) / 1000
+        http.timeoutInterval = idle
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = idle
+        config.timeoutIntervalForResource = resource
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         let task = session.dataTask(with: http)
         queue.sync { tasks[request.requestId] = task }
         task.taskDescription = request.requestId
@@ -95,6 +101,39 @@ final class LlmTransportImpl: NSObject, URLSessionDataDelegate {
      */
     func cancel(requestId: String) {
         queue.sync { tasks.removeValue(forKey: requestId)?.cancel() }
+    }
+
+    /**
+     * @brief 取消全部在途流。模块销毁时调用。
+     */
+    func cancelAll() {
+        queue.sync {
+            for (_, task) in tasks {
+                task.cancel()
+            }
+            tasks.removeAll()
+        }
+    }
+
+    /**
+     * @brief 解析附加头并跳过鉴权头名。鉴权头由调用方随后写入。
+     * @param request 正在构造的请求。
+     * @param json 附加头 JSON。
+     * @param authHeaderName 鉴权头名。
+     */
+    private func applyExtraHeaders(_ request: inout URLRequest, json: String, authHeaderName: String) {
+        guard let data = json.data(using: .utf8),
+              let headers = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return
+        }
+        for (key, value) in headers {
+            if key.caseInsensitiveCompare(authHeaderName) == .orderedSame {
+                continue
+            }
+            if let text = value as? String, !text.isEmpty {
+                request.setValue(text, forHTTPHeaderField: key)
+            }
+        }
     }
 
     /**
@@ -135,7 +174,7 @@ final class LlmTransportImpl: NSObject, URLSessionDataDelegate {
         let requestId = task.taskDescription ?? ""
         let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
         if let error {
-            onEvent?(requestId, "ERROR", status, nil, -1, "ERR_LLM_TIMEOUT", error.localizedDescription)
+            onEvent?(requestId, "ERROR", status, nil, -1, transportCode(error), error.localizedDescription)
         } else {
             queue.sync {
                 if let chunk = buffers[requestId], !chunk.isEmpty {
@@ -144,6 +183,26 @@ final class LlmTransportImpl: NSObject, URLSessionDataDelegate {
             }
             onEvent?(requestId, "COMPLETE", status, nil, -1, nil, nil)
         }
+    }
+
+    /**
+     * @brief 把系统网络错误收成现有错误码。断网不是读超时。
+     * @param error 会话错误。
+     * @returns 错误码。
+     */
+    private func transportCode(_ error: Error) -> String {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorCancelled:
+                return "ERR_LLM_CANCELLED"
+            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed, NSURLErrorDNSLookupFailed:
+                return "ERR_OFFLINE"
+            default:
+                break
+            }
+        }
+        return "ERR_LLM_TIMEOUT"
     }
 
     /**
@@ -302,5 +361,12 @@ final class PILlmTransport: NSObject {
      */
     @objc func cancel(_ requestId: NSString) {
         impl.cancel(requestId: requestId as String)
+    }
+
+    /**
+     * @brief 取消全部在途流。
+     */
+    @objc func cancelAll() {
+        impl.cancelAll()
     }
 }

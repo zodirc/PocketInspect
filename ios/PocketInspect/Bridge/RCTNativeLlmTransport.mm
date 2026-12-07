@@ -162,4 +162,11 @@ static id PINullText(NSString *value) {
   resolve(nil);
 }
 
+/**
+ * @brief 模块失效时取消在途流。不调用父类，生成的 SpecBase 不一定声明该方法。
+ */
+- (void)invalidate {
+  [_transport cancelAll];
+}
+
 @end
