@@ -88,13 +88,62 @@ export function toIndexItem(report: DiagnosticReportV2): ReportIndexItem {
 }
 
 /**
+ * @brief 从会话证据里抽出可并入报告的 DNS、TCP 与 HTTP 结果。
+ * @param artifacts 会话证据表。
+ * @returns 额外探针。计划类工具不会被收进来。
+ */
+export function probesFromArtifacts(
+  artifacts: Record<string, { toolName: string; payload: unknown }>,
+): Array<DnsProbeItem | TcpProbeItem | HttpProbeItem> {
+  const extra: Array<DnsProbeItem | TcpProbeItem | HttpProbeItem> = [];
+  for (const artifact of Object.values(artifacts)) {
+    if (!Array.isArray(artifact.payload)) {
+      continue;
+    }
+    if (artifact.toolName === 'resolve_dns') {
+      extra.push(...artifact.payload.filter(isDnsProbe));
+    } else if (artifact.toolName === 'probe_tcp_connectivity') {
+      extra.push(...artifact.payload.filter(isTcpProbe));
+    } else if (artifact.toolName === 'probe_http_timing') {
+      extra.push(...artifact.payload.filter(isHttpProbe));
+    }
+  }
+  return extra;
+}
+
+/**
+ * @brief 判断一条证据是否是 DNS 结果。
+ * @param value 数组元素。
+ * @returns 是否可当作 DNS 探针。
+ */
+function isDnsProbe(value: unknown): value is DnsProbeItem {
+  return Boolean(value && typeof value === 'object' && 'host' in value && 'addresses' in value && 'durationMs' in value);
+}
+
+/**
+ * @brief 判断一条证据是否是 TCP 结果。
+ * @param value 数组元素。
+ * @returns 是否可当作 TCP 探针。
+ */
+function isTcpProbe(value: unknown): value is TcpProbeItem {
+  return Boolean(value && typeof value === 'object' && 'host' in value && 'rttAvgMs' in value && 'port' in value);
+}
+
+/**
+ * @brief 判断一条证据是否是 HTTP 计时结果。
+ * @param value 数组元素。
+ * @returns 是否可当作 HTTP 探针。
+ */
+function isHttpProbe(value: unknown): value is HttpProbeItem {
+  return Boolean(value && typeof value === 'object' && 'url' in value && 'ttfbDurationMs' in value);
+}
+
+/**
  * @brief 把 Agent 结论并入已有快照，生成正式报告草稿。
- * @param facts 事实。
- * @param probes 探针。
- * @param ruleResults 规则结果。
  * @param sessionId 会话标识。
  * @param modelSummary 不含凭据的模型摘要。
  * @param hypotheses 假设树。
+ * @param extraProbes 会话中追加的探针。
  * @param conclusion 根因结论。
  * @returns 报告构建输入的 Agent 段。
  */

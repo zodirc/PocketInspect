@@ -56,5 +56,11 @@ export function renderReportMarkdown(report: DiagnosticReportV2): string {
     }
   }
   lines.push('');
+  lines.push('## 原始报告');
+  lines.push('');
+  lines.push('```json');
+  lines.push(JSON.stringify(report));
+  lines.push('```');
+  lines.push('');
   return lines.join('\n');
 }
