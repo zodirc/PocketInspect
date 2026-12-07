@@ -42,6 +42,20 @@ export function adapterFor(protocol: LlmWireProtocol): ProtocolAdapter {
 }
 
 /**
+ * @brief 把传输层抛出的错误收成客户端错误，保留已有错误码。
+ * @param error 捕获到的异常。
+ * @returns 可按码分支的错误。
+ */
+export function asLlmError(error: unknown): LlmClientError {
+  if (error instanceof LlmClientError) {
+    return error;
+  }
+  const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : null;
+  const message = error instanceof Error ? error.message : String(error);
+  return classifyHttpFailure(0, code, message);
+}
+
+/**
  * @brief 解析实际使用的轻量模型。缺省回退主力模型。
  * @param routing 路由配置。
  * @returns 轻量模型配置。
@@ -78,7 +92,7 @@ export class UnifiedLlmClient {
       try {
         return await this.once(request);
       } catch (error) {
-        const wrapped = error instanceof LlmClientError ? error : classifyHttpFailure(0, null, String(error));
+        const wrapped = asLlmError(error);
         lastError = wrapped;
         if (!wrapped.retryable || attempt === 2) {
           throw wrapped;
@@ -187,8 +201,7 @@ export class UnifiedLlmClient {
           idleReadTimeoutMs: 45000,
         })
         .catch(error => {
-          const wrapped = error instanceof LlmClientError ? error : classifyHttpFailure(0, null, String(error));
-          finish(() => reject(wrapped));
+          finish(() => reject(asLlmError(error)));
         });
     });
   }
