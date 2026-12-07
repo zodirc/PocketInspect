@@ -33,6 +33,22 @@ export class DoomLoopGuard {
     this.seen.set(signature, count);
     return { blocked: count >= 3, signature, seen: count };
   }
+
+  /**
+   * @brief 按历史工具调用回放计数，使恢复后的下一次相同调用仍落在正确次数上。
+   * @param calls 已发生的助手工具调用。
+   */
+  replay(calls: readonly { name: string; argumentsJson: string }[]): void {
+    for (const call of calls) {
+      let args: unknown = {};
+      try {
+        args = JSON.parse(call.argumentsJson) as unknown;
+      } catch {
+        args = {};
+      }
+      this.inspect(call.name, args);
+    }
+  }
 }
 
 /**
