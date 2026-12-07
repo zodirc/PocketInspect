@@ -1,6 +1,6 @@
 /**
  * @file shared/cpp/turbomodule/NativeNetProbeModule.h
- * @brief 把 C++ 探测核心适配到 TurboModule 调用形状。RN 绑定在实现文件中。
+ * @brief DNS 与 TCP 的同步入口。JS 线程的 AsyncPromise 在 NativeNetProbe.cpp 里调用它们。
  */
 #pragma once
 
