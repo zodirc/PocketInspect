@@ -3,16 +3,17 @@
  * @brief 假设栏、思考折叠、探针组卡与内联审批。
  */
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { InvestigationHypothesis, PendingApproval, RootCauseConclusion } from '../../types/agent';
+import { TimingBar } from '../metrics/TimingBar';
+import type { ConclusionChoiceId, InvestigationHypothesis, PendingApproval, RootCauseConclusion, ToolUiArtifact } from '../../types/agent';
 
 /**
  * @brief 吸顶假设进度。
  * @param props 假设列表。
  * @returns 可展开的进度栏。
  */
-export function InvestigationPlanHeader(props: { plan: InvestigationHypothesis[] }) {
+export const InvestigationPlanHeader = memo(function InvestigationPlanHeader(props: { plan: InvestigationHypothesis[] }) {
   const [open, setOpen] = useState(false);
   const active = props.plan.find(item => item.status === 'verifying') ?? props.plan.find(item => item.status === 'pending');
   const index = active ? props.plan.indexOf(active) + 1 : props.plan.length;
@@ -30,7 +31,13 @@ export function InvestigationPlanHeader(props: { plan: InvestigationHypothesis[]
         : null}
     </Pressable>
   );
-}
+}, (prev, next) =>
+  prev.plan.length === next.plan.length &&
+  prev.plan.every(
+    (item, index) =>
+      item.id === next.plan[index]?.id && item.status === next.plan[index]?.status && item.hypothesis === next.plan[index]?.hypothesis,
+  ),
+);
 
 /**
  * @brief 推理过程折叠块。
@@ -89,7 +96,7 @@ export function InlineApprovalCard(props: {
     <View style={styles.card}>
       {props.pending.map(item => (
         <Text key={item.toolCallId} style={styles.body}>
-          {item.reason}
+          {item.toolName} · {item.targetLabel} · {item.reason}
         </Text>
       ))}
       <View style={styles.row}>
@@ -112,7 +119,15 @@ export function InlineApprovalCard(props: {
  * @param props 结论与固化动作。
  * @returns 结论卡。
  */
-export function ConclusionCard(props: { conclusion: RootCauseConclusion; onSave: () => void }) {
+export function ConclusionCard(props: {
+  conclusion: RootCauseConclusion;
+  onSave: () => void;
+  artifacts?: Record<string, ToolUiArtifact>;
+  onEvidence?: (artifactId: string) => void;
+  onChoice?: (choiceId: ConclusionChoiceId, label: string) => void;
+}) {
+  const blocks = props.conclusion.blocks ?? [];
+  const choices = blocks.filter(block => block.type === 'choice');
   return (
     <View style={styles.card}>
       <Text style={styles.title}>
@@ -124,11 +139,117 @@ export function ConclusionCard(props: { conclusion: RootCauseConclusion; onSave:
           {item.scope}：{item.step}
         </Text>
       ))}
+      {props.conclusion.verifiedEvidenceIds
+        .filter(id => !blocks.some(block => (block.type === 'evidence_ref' || block.type === 'timing') && block.artifactId === id))
+        .map(id => (
+          <Pressable key={id} onPress={() => props.onEvidence?.(id)}>
+            <Text style={styles.link}>查看证据 {id}</Text>
+          </Pressable>
+        ))}
+      {blocks.map((block, index) => {
+        if (block.type === 'text' || block.type === 'fallback') {
+          return (
+            <Text key={`${block.type}-${index}`} style={styles.body}>
+              {block.text}
+            </Text>
+          );
+        }
+        if (block.type === 'evidence_ref') {
+          return (
+            <Pressable key={block.artifactId} onPress={() => props.onEvidence?.(block.artifactId)}>
+              <Text style={styles.link}>查看证据 {block.artifactId}</Text>
+            </Pressable>
+          );
+        }
+        if (block.type === 'timing') {
+          return <ArtifactBody key={block.artifactId} artifact={props.artifacts?.[block.artifactId]} />;
+        }
+        return null;
+      })}
+      {choices.map(block =>
+        block.type === 'choice' ? (
+          <Pressable key={block.choiceId} onPress={() => props.onChoice?.(block.choiceId, block.label)} style={styles.button}>
+            <Text>{block.label}</Text>
+          </Pressable>
+        ) : null,
+      )}
       <Pressable onPress={props.onSave} style={styles.button}>
         <Text>生成正式诊断报告</Text>
       </Pressable>
     </View>
   );
+}
+
+/**
+ * @brief 按工具名渲染证据。HTTP 耗时只读探针结果，不读模型给出的数字。
+ * @param props 单条证据。
+ * @returns 证据正文。
+ */
+export function ArtifactBody(props: { artifact?: ToolUiArtifact }) {
+  const payload = props.artifact?.payload;
+  if (!props.artifact || !Array.isArray(payload)) {
+    return null;
+  }
+  const rows = payload as Array<Record<string, unknown>>;
+  if (props.artifact.toolName === 'update_investigation_plan') {
+    return <Text style={styles.body}>计划已更新</Text>;
+  }
+  if (props.artifact.toolName === 'resolve_dns') {
+    return (
+      <View>
+        {rows.map(item => (
+          <Text key={String(item.host)} style={styles.body}>
+            {String(item.host)} {item.success ? readableList(item.addresses) : String(item.errorCode ?? '失败')}
+          </Text>
+        ))}
+      </View>
+    );
+  }
+  if (props.artifact.toolName === 'probe_tcp_connectivity') {
+    return (
+      <View>
+        {rows.map(item => (
+          <Text key={`${String(item.host)}:${String(item.port)}`} style={styles.body}>
+            {String(item.host)}:{String(item.port)} RTT {String(item.rttAvgMs)} ms
+          </Text>
+        ))}
+      </View>
+    );
+  }
+  if (props.artifact.toolName === 'probe_http_timing') {
+    return (
+      <View>
+        {rows.map(item => (
+          <TimingBar
+            key={String(item.url)}
+            dns={numberOf(item.dnsDurationMs)}
+            tcp={numberOf(item.tcpDurationMs)}
+            tls={numberOf(item.tlsDurationMs)}
+            ttfb={numberOf(item.ttfbDurationMs)}
+          />
+        ))}
+      </View>
+    );
+  }
+  return null;
+}
+
+/**
+ * @brief 把地址数组收成一行。
+ * @param value 可能是字符串数组。
+ * @returns 展示文本。
+ */
+function readableList(value: unknown): string {
+  return Array.isArray(value) ? value.map(item => String(item)).join(', ') : '';
+}
+
+/**
+ * @brief 只接受证据里的数字。
+ * @param value 字段值。
+ * @returns 毫秒数。
+ */
+function numberOf(value: unknown): number {
+  return typeof value === 'number' ? value : 0;
 }
 
 const styles = StyleSheet.create({
@@ -139,4 +260,5 @@ const styles = StyleSheet.create({
   body: { marginTop: 8, color: '#111827' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   button: { padding: 8, backgroundColor: '#e5e7eb', borderRadius: 8 },
+  link: { color: '#1d4ed8', marginTop: 8 },
 });
