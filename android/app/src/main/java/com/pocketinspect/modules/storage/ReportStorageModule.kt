@@ -65,10 +65,22 @@ class ReportStorageModule(context: ReactApplicationContext) : NativeReportStorag
         for (i in 0 until index.length()) {
             val row = index.getJSONObject(i)
             val map = Arguments.createMap()
-            row.keys().forEach { key -> map.putString(key, row.get(key).toString()) }
+            fillIndex(map, row)
             array.pushMap(map)
         }
         promise.resolve(array)
+    }
+
+    /**
+     * @brief 索引里的计数保持数字，避免界面把耗时当成字符串。
+     * @param map 要返回的一行。
+     * @param row 磁盘上的索引对象。
+     */
+    private fun fillIndex(map: com.facebook.react.bridge.WritableMap, row: JSONObject) {
+        val stringKeys = listOf("id", "source", "title", "createdAtIso", "deviceModel", "osSummary", "overallStatus")
+        stringKeys.forEach { key -> if (row.has(key)) map.putString(key, row.optString(key)) }
+        val numberKeys = listOf("schemaVersion", "passCount", "warnCount", "failCount", "skipCount", "durationMs")
+        numberKeys.forEach { key -> if (row.has(key)) map.putDouble(key, row.optDouble(key)) }
     }
 
     /**
