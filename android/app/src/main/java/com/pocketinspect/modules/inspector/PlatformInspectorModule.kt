@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.StatFs
 import android.provider.Settings
 import com.facebook.react.bridge.Arguments
@@ -18,12 +19,24 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.Executors
 
 /**
  * @brief 采集硬件、环境与网络路径。不读取 Wi-Fi SSID。
  */
 class PlatformInspectorModule(context: ReactApplicationContext) : NativePlatformInspectorSpec(context) {
     private val httpProbe = OkHttpTimingProbe()
+    private val io = Executors.newSingleThreadExecutor()
+    @Volatile private var alive = true
+
+    /**
+     * @brief 停止尚未开始的 HTTP 探测。
+     */
+    override fun invalidate() {
+        alive = false
+        io.shutdownNow()
+        super.invalidate()
+    }
 
     /**
      * @brief 读取设备硬件信息。
@@ -73,7 +86,8 @@ class PlatformInspectorModule(context: ReactApplicationContext) : NativePlatform
         map.putBoolean("isDebuggerAttached", android.os.Debug.isDebuggerConnected())
         val dev = Settings.Global.getInt(reactApplicationContext.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
         map.putMap("isDevModeEnabled", metricBool("OK", dev))
-        map.putBoolean("isLowPowerMode", false)
+        val power = reactApplicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        map.putBoolean("isLowPowerMode", power.isPowerSaveMode)
         map.putString("locale", Locale.getDefault().toLanguageTag())
         map.putString("timeZone", TimeZone.getDefault().id)
         map.putInt("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)
@@ -109,11 +123,17 @@ class PlatformInspectorModule(context: ReactApplicationContext) : NativePlatform
      * @brief 委托 OkHttp 做无缓存分段计时。
      */
     override fun probeHttp(urls: ReadableArray, timeoutMs: Double, promise: Promise) {
-        try {
-            val list = (0 until urls.size()).mapNotNull { urls.getString(it) }
-            promise.resolve(httpProbe.probe(list, timeoutMs.toLong()))
-        } catch (error: Throwable) {
-            promise.reject("ERR_TIMEOUT", error.message, error)
+        if (!alive) {
+            promise.reject("ERR_TIMEOUT", "模块已销毁")
+            return
+        }
+        val list = (0 until urls.size()).mapNotNull { urls.getString(it) }
+        io.execute {
+            try {
+                promise.resolve(httpProbe.probe(list, timeoutMs.toLong()))
+            } catch (error: Throwable) {
+                promise.reject("ERR_TIMEOUT", error.message, error)
+            }
         }
     }
 
