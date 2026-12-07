@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -80,6 +81,7 @@ class LlmTransportModule(context: ReactApplicationContext) : NativeLlmTransportS
         val headerName = request.getString("authHeaderName") ?: "Authorization"
         val prefix = request.getString("authSchemePrefix") ?: ""
         val builder = Request.Builder().url(endpoint).post((request.getString("bodyJson") ?: "{}").toRequestBody(JSON))
+        applyExtraHeaders(builder, request.getString("extraHeadersJson"), headerName)
         if (headerName != "NONE") {
             builder.header(headerName, prefix + secret.apiKey)
         }
@@ -125,11 +127,25 @@ class LlmTransportModule(context: ReactApplicationContext) : NativeLlmTransportS
                 }
                 emit(requestId, "COMPLETE", response.code, null, -1, null, null)
             } catch (error: Throwable) {
-                emit(requestId, "ERROR", 0, null, -1, "ERR_LLM_TIMEOUT", error.message)
+                val code = when {
+                    call.isCanceled() -> "ERR_LLM_CANCELLED"
+                    isDeviceOffline(error) -> "ERR_OFFLINE"
+                    else -> "ERR_LLM_TIMEOUT"
+                }
+                emit(requestId, "ERROR", 0, null, -1, code, error.message)
             } finally {
                 calls.remove(requestId)
             }
         }.start()
+    }
+
+    /**
+     * @brief 模块销毁时取消全部在途流。
+     */
+    override fun invalidate() {
+        calls.values.forEach { it.cancel() }
+        calls.clear()
+        super.invalidate()
     }
 
     /**
@@ -144,15 +160,50 @@ class LlmTransportModule(context: ReactApplicationContext) : NativeLlmTransportS
      * @brief 向 JS 发送节流后的事件。
      */
     private fun emit(requestId: String, type: String, status: Int, chunk: String?, retryAfter: Int, code: String?, message: String?) {
-        val map = Arguments.createMap()
-        map.putString("requestId", requestId)
-        map.putString("eventType", type)
-        map.putInt("statusCode", status)
-        if (chunk == null) map.putNull("chunk") else map.putString("chunk", chunk)
-        map.putInt("retryAfterSeconds", retryAfter)
-        if (code == null) map.putNull("errorCode") else map.putString("errorCode", code)
-        if (message == null) map.putNull("errorMessage") else map.putString("errorMessage", message)
-        emitOnStreamEvent(map)
+        if (!reactApplicationContext.hasActiveReactInstance()) {
+            return
+        }
+        try {
+            val map = Arguments.createMap()
+            map.putString("requestId", requestId)
+            map.putString("eventType", type)
+            map.putInt("statusCode", status)
+            if (chunk == null) map.putNull("chunk") else map.putString("chunk", chunk)
+            map.putInt("retryAfterSeconds", retryAfter)
+            if (code == null) map.putNull("errorCode") else map.putString("errorCode", code)
+            if (message == null) map.putNull("errorMessage") else map.putString("errorMessage", message)
+            emitOnStreamEvent(map)
+        } catch (_: Throwable) {
+            return
+        }
+    }
+
+    /**
+     * @brief 先写入附加头，随后由鉴权头覆盖同名项。
+     * @param builder 请求构造器。
+     * @param extraHeadersJson 附加头 JSON。
+     * @param authHeaderName 鉴权头名，不从附加头里读取。
+     */
+    private fun applyExtraHeaders(builder: Request.Builder, extraHeadersJson: String?, authHeaderName: String) {
+        if (extraHeadersJson.isNullOrEmpty()) {
+            return
+        }
+        try {
+            val json = JSONObject(extraHeadersJson)
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key.equals(authHeaderName, ignoreCase = true)) {
+                    continue
+                }
+                val value = json.optString(key, "")
+                if (value.isNotEmpty()) {
+                    builder.header(key, value)
+                }
+            }
+        } catch (_: Throwable) {
+            return
+        }
     }
 
     /**
@@ -199,6 +250,26 @@ class LlmTransportModule(context: ReactApplicationContext) : NativeLlmTransportS
     private fun isLanHttp(url: String): Boolean {
         val host = Uri.parse(url).host ?: return false
         return host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("172.")
+    }
+
+    /**
+     * @brief 把没有路由或无法解析主机视为设备离线，而不是读超时。
+     * @param error 调用异常。
+     * @returns 是否应按离线处理。
+     */
+    private fun isDeviceOffline(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is java.net.UnknownHostException || current is java.net.NoRouteToHostException) {
+                return true
+            }
+            val message = current.message?.lowercase() ?: ""
+            if (message.contains("network is unreachable") || message.contains("unable to resolve host")) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     private fun httpCode(status: Int): String {
