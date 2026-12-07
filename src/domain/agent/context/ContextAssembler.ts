@@ -74,10 +74,12 @@ export class ContextAssembler {
   }
 
   /**
-   * @brief 当微压缩后仍超预算时，生成锚定摘要并写回会话。
+   * @brief 当微压缩后仍超预算时，生成锚定摘要并写回会话。未超预算时不改原消息。
    * @param session 会话。
    * @param contextWindowTokens 模型窗口。
    * @param summarize 摘要函数。
+   * @param coefficients Token 系数。
+   * @param force 上下文超限时强制摘要。
    * @returns 是否执行了摘要。
    */
   async compactIfNeeded(
@@ -90,7 +92,6 @@ export class ContextAssembler {
     const compacted = microCompact(repairOrphanedToolCalls(session.messages));
     const estimate = estimateTokens(compacted.map(message => message.content).join('\n'), coefficients);
     if (!force && estimate <= triggerThreshold(contextWindowTokens)) {
-      session.messages = compacted;
       return false;
     }
     const userIndexes = compacted.flatMap((message, index) => (message.role === 'user' ? [index] : []));
