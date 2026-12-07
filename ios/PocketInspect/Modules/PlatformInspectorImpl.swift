@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import Network
+import UIKit
 
 /**
  * @brief 采集 iOS 允许公开的设备、环境与网络路径。不读取 Wi-Fi 标识。
@@ -12,6 +13,7 @@ struct PlatformInspectorImpl {
      */
     func deviceInfo() -> [String: Any] {
         let process = ProcessInfo.processInfo
+        let display = mainThreadDisplay()
         return [
             "platform": "ios",
             "brand": "Apple",
@@ -27,12 +29,41 @@ struct PlatformInspectorImpl {
             "availableMemoryBytes": osAvailableMemory(),
             "totalStorageBytes": volumeCapacity(),
             "availableStorageBytes": volumeAvailable(),
-            "batteryLevel": -1,
-            "batteryState": "UNKNOWN",
-            "screenWidthPx": 0,
-            "screenHeightPx": 0,
-            "pixelDensity": 1,
+            "batteryLevel": display.level,
+            "batteryState": display.state,
+            "screenWidthPx": display.width,
+            "screenHeightPx": display.height,
+            "pixelDensity": display.scale,
         ]
+    }
+
+    /**
+     * @brief 在主线程读取电量和屏幕。JS 线程不是主线程，因此用同步派发。
+     * @return 电量、充电状态和像素尺寸。
+     */
+    private func mainThreadDisplay() -> (level: Float, state: String, width: Int, height: Int, scale: Double) {
+        let read = {
+            let device = UIDevice.current
+            device.isBatteryMonitoringEnabled = true
+            let state: String
+            switch device.batteryState {
+            case .charging:
+                state = "CHARGING"
+            case .full:
+                state = "FULL"
+            case .unplugged:
+                state = "UNPLUGGED"
+            default:
+                state = "UNKNOWN"
+            }
+            let bounds = UIScreen.main.bounds
+            let scale = UIScreen.main.scale
+            return (device.batteryLevel, state, Int(bounds.width * scale), Int(bounds.height * scale), Double(scale))
+        }
+        if Thread.isMainThread {
+            return read()
+        }
+        return DispatchQueue.main.sync(execute: read)
     }
 
     /**

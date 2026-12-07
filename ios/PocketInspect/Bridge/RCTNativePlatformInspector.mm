@@ -78,11 +78,13 @@
  * @param reject 失败回调。
  */
 - (void)getNetworkState:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
-  @try {
-    resolve([_inspector networkState]);
-  } @catch (NSException *exception) {
-    reject(@"ERR_OS_RESTRICTED", exception.reason, nil);
-  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    @try {
+      resolve([self->_inspector networkState]);
+    } @catch (NSException *exception) {
+      reject(@"ERR_OS_RESTRICTED", exception.reason, nil);
+    }
+  });
 }
 
 /**
@@ -96,11 +98,13 @@
         timeoutMs:(double)timeoutMs
           resolve:(RCTPromiseResolveBlock)resolve
            reject:(RCTPromiseRejectBlock)reject {
-  @try {
-    resolve([_inspector probeHttp:urls timeoutMs:@(timeoutMs)]);
-  } @catch (NSException *exception) {
-    reject(@"ERR_TIMEOUT", exception.reason, nil);
-  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    @try {
+      resolve([self->_inspector probeHttp:urls timeoutMs:@(timeoutMs)]);
+    } @catch (NSException *exception) {
+      reject(@"ERR_TIMEOUT", exception.reason, nil);
+    }
+  });
 }
 
 @end
