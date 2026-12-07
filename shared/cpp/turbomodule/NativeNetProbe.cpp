@@ -10,6 +10,8 @@
 #include <utility>
 
 #include <folly/dynamic.h>
+#include <jsi/jsi.h>
+#include <react/bridging/EventEmitter.h>
 
 #include "NativeNetProbeModule.h"
 
@@ -140,20 +142,49 @@ void NativeNetProbe::releaseToken(const std::shared_ptr<pocketinspect::CancelTok
   }
 }
 
+void NativeNetProbe::emitProgress(
+    const std::string& requestId,
+    const std::string& kind,
+    int index,
+    int total,
+    const std::string& label) {
+  if (!alive_->load()) {
+    return;
+  }
+  const auto found = eventEmitterMap_.find("onProbeProgress");
+  if (found == eventEmitterMap_.end()) {
+    return;
+  }
+  auto emitter = std::static_pointer_cast<AsyncEventEmitter<jsi::Value>>(found->second);
+  emitter->emit([requestId, kind, index, total, label](jsi::Runtime& rt) -> jsi::Value {
+    jsi::Object object(rt);
+    object.setProperty(rt, "requestId", jsi::String::createFromUtf8(rt, requestId));
+    object.setProperty(rt, "kind", jsi::String::createFromUtf8(rt, kind));
+    object.setProperty(rt, "index", index);
+    object.setProperty(rt, "total", total);
+    object.setProperty(rt, "label", jsi::String::createFromUtf8(rt, label));
+    return jsi::Value(rt, object);
+  });
+}
+
 AsyncPromise<folly::dynamic> NativeNetProbe::resolveDns(
     jsi::Runtime& runtime,
+    std::string requestId,
     std::vector<std::string> hosts,
     double timeoutMs) {
   auto promise = AsyncPromise<folly::dynamic>(runtime, jsInvoker_);
   auto token = trackToken();
   const int timeout = timeoutOf(timeoutMs);
   auto alive = alive_;
-  const bool queued = pool_.submit([this, promise, hosts = std::move(hosts), timeout, token, alive]() mutable {
+  const bool queued = pool_.submit([this, promise, requestId = std::move(requestId), hosts = std::move(hosts), timeout, token, alive]() mutable {
     try {
       if (!alive->load() || token->cancelled()) {
         promise.reject(Error("ERR_TIMEOUT"));
       } else {
-        promise.resolve(dnsToDynamic(pocketinspect::nativeResolveDns(hosts, timeout, token.get())));
+        pocketinspect::ProbeProgress progress = [this, requestId](int index, int total, const std::string& label) {
+          emitProgress(requestId, "dns", index, total, label);
+        };
+        promise.resolve(dnsToDynamic(pocketinspect::nativeResolveDns(hosts, timeout, token.get(), progress)));
       }
     } catch (const std::exception& error) {
       promise.reject(Error(error.what()));
@@ -169,18 +200,22 @@ AsyncPromise<folly::dynamic> NativeNetProbe::resolveDns(
 
 AsyncPromise<folly::dynamic> NativeNetProbe::probeTcpBatch(
     jsi::Runtime& runtime,
+    std::string requestId,
     std::vector<folly::dynamic> targets,
     double timeoutMs) {
   auto promise = AsyncPromise<folly::dynamic>(runtime, jsInvoker_);
   auto token = trackToken();
   const int timeout = timeoutOf(timeoutMs);
   auto alive = alive_;
-  const bool queued = pool_.submit([this, promise, targets = std::move(targets), timeout, token, alive]() mutable {
+  const bool queued = pool_.submit([this, promise, requestId = std::move(requestId), targets = std::move(targets), timeout, token, alive]() mutable {
     try {
       if (!alive->load() || token->cancelled()) {
         promise.reject(Error("ERR_TIMEOUT"));
       } else {
-        promise.resolve(tcpToDynamic(pocketinspect::nativeProbeTcp(toTargets(targets), timeout, token.get())));
+        pocketinspect::ProbeProgress progress = [this, requestId](int index, int total, const std::string& label) {
+          emitProgress(requestId, "tcp", index, total, label);
+        };
+        promise.resolve(tcpToDynamic(pocketinspect::nativeProbeTcp(toTargets(targets), timeout, token.get(), progress)));
       }
     } catch (const std::exception& error) {
       promise.reject(Error(error.what()));

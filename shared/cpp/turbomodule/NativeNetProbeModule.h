@@ -16,17 +16,27 @@ namespace pocketinspect {
  * @param hosts 主机列表。
  * @param timeoutMs 单主机超时。
  * @param cancel 取消标记。
+ * @param progress 每完成一个主机后回调，默认为空。
  * @return 解析结果。
  */
-std::vector<DnsProbeItem> nativeResolveDns(const std::vector<std::string>& hosts, int timeoutMs, CancelToken* cancel);
+std::vector<DnsProbeItem> nativeResolveDns(
+    const std::vector<std::string>& hosts,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress = {});
 
 /**
  * @brief 同步执行一批 TCP 探测。
  * @param targets 目标。
  * @param timeoutMs 单次超时。
  * @param cancel 取消标记。
+ * @param progress 每完成一个目标后回调，默认为空。
  * @return 探测结果。
  */
-std::vector<TcpProbeItem> nativeProbeTcp(const std::vector<TcpTarget>& targets, int timeoutMs, CancelToken* cancel);
+std::vector<TcpProbeItem> nativeProbeTcp(
+    const std::vector<TcpTarget>& targets,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress = {});
 
 }  // namespace pocketinspect

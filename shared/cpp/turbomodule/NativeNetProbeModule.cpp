@@ -10,12 +10,20 @@
 
 namespace pocketinspect {
 
-std::vector<DnsProbeItem> nativeResolveDns(const std::vector<std::string>& hosts, int timeoutMs, CancelToken* cancel) {
-  return resolveHosts(hosts, timeoutMs, cancel);
+std::vector<DnsProbeItem> nativeResolveDns(
+    const std::vector<std::string>& hosts,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress) {
+  return resolveHosts(hosts, timeoutMs, cancel, progress);
 }
 
-std::vector<TcpProbeItem> nativeProbeTcp(const std::vector<TcpTarget>& targets, int timeoutMs, CancelToken* cancel) {
-  return probeTcpBatch(targets, timeoutMs, cancel);
+std::vector<TcpProbeItem> nativeProbeTcp(
+    const std::vector<TcpTarget>& targets,
+    int timeoutMs,
+    CancelToken* cancel,
+    const ProbeProgress& progress) {
+  return probeTcpBatch(targets, timeoutMs, cancel, progress);
 }
 
 }  // namespace pocketinspect
