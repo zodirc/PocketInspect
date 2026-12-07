@@ -14,6 +14,15 @@ import com.pocketinspect.modules.storage.ReportStorageModule
  */
 class PocketInspectPackage : BaseReactPackage() {
     /**
+     * @brief 加载探测库，JNI_OnLoad 会注册 NativeNetProbe。
+     */
+    companion object {
+        init {
+            System.loadLibrary("pocketinspect_jni")
+        }
+    }
+
+    /**
      * @brief 按名称创建模块。
      * @param name 模块名。
      * @param reactContext 上下文。
