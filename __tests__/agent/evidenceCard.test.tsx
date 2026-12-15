@@ -12,7 +12,7 @@ import { parseConclusion } from '../../src/domain/agent/runner/conclusion';
 (global as { IS_REACT_NATIVE_TEST_ENVIRONMENT?: boolean }).IS_REACT_NATIVE_TEST_ENVIRONMENT = true;
 
 jest.mock('react-native', () => {
-  const ReactLib = require('react');
+  const ReactLib = jest.requireActual('react');
   const host = (name: string) =>
     function MockHost(props: { children?: React.ReactNode }) {
       const { children, ...rest } = props;

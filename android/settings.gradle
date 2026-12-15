@@ -1,0 +1,10 @@
+/**
+ * @file android/settings.gradle
+ * @brief 引入 React Native Gradle Plugin，并按 CLI Autolinking 挂载原生库。
+ */
+pluginManagement { includeBuild("../node_modules/@react-native/gradle-plugin") }
+plugins { id("com.facebook.react.settings") }
+extensions.configure(com.facebook.react.ReactSettingsExtension) { ex -> ex.autolinkLibrariesFromCommand() }
+rootProject.name = 'PocketInspect'
+include ':app'
+includeBuild('../node_modules/@react-native/gradle-plugin')

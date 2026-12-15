@@ -29,4 +29,19 @@ module.exports = {
     '@typescript-eslint/no-explicit-any': 'off',
     '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
   },
+  overrides: [
+    {
+      files: [
+        'metro.config.js',
+        'babel.config.js',
+        'babel.jest.js',
+        'jest.config.js',
+        'react-native.config.js',
+        '.eslintrc.js',
+      ],
+      rules: {
+        '@typescript-eslint/no-require-imports': 'off',
+      },
+    },
+  ],
 };

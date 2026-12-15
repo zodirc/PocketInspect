@@ -117,7 +117,7 @@ export function parseHttpTarget(url: string): { protocol: string; host: string; 
     return null;
   }
   const protocol = match[1].toLowerCase();
-  let hostPort = match[2];
+  const hostPort = match[2];
   if (hostPort.startsWith('[')) {
     const end = hostPort.indexOf(']');
     const host = end > 0 ? hostPort.slice(1, end) : hostPort;
